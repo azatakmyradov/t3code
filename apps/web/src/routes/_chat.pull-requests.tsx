@@ -1,7 +1,10 @@
 import { PullRequestSpeedModeProvider } from "../components/pullRequest/PullRequestSpeedActions";
 import {
-  applyPullRequestDraftFilterChange,
+  applyPullRequestFilterChange,
+  boundPullRequestFilters,
+  combinePullRequestFilters,
   parsePullRequestQuery,
+  pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Spinner } from "~/components/ui/spinner";
@@ -13,10 +16,8 @@ import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { resolveSidebarSweepKeys } from "~/components/Sidebar.logic";
 import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestInvolvement,
   PullRequestListCursors,
@@ -30,8 +31,11 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   ArrowDownUpIcon,
   CalendarArrowDownIcon,
@@ -103,6 +107,7 @@ import {
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
   pullRequestListAnsweredEmpty,
+  samePullRequestListCursors,
 } from "../components/pullRequest/pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -136,7 +141,11 @@ import {
   type PullRequestRowTarget,
 } from "../components/pullRequest/PullRequestRow";
 import { PullRequestsUnavailableState } from "../components/pullRequest/PullRequestsUnavailableState";
-import { RightPanelTabs, type PullRequestTabStatusSeed } from "../components/RightPanelTabs";
+import {
+  RightPanelTabs,
+  type PullRequestTabStatusSeed,
+  type RightPanelTabsHandle,
+} from "../components/RightPanelTabs";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -162,6 +171,8 @@ import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl"
 import { namedClipboardTarget, writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { toastManager } from "../components/ui/toast";
 import { registerCommands } from "../shortcuts/dispatcher";
+import { isRightPanelShortcutBlockedByContextMenu } from "../shortcuts/rightPanelShortcuts";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../components/chat/composerFocusRedirect";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import {
   PULL_REQUESTS_PANEL_REF,
@@ -171,6 +182,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
   type PullRequestSurface,
+  type RightPanelSurface,
 } from "../rightPanelStore";
 import { useDebouncedValue } from "../state/queries";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../state/entities";
@@ -204,11 +216,12 @@ function getShortcutContext() {
 }
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
-  readonly environmentId?: EnvironmentId;
-  readonly projectId?: ProjectId;
+  readonly selectedUrl?: string | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | undefined;
   readonly host?: string | undefined;
-  readonly repository?: string;
-  readonly number?: number;
+  readonly repository?: string | undefined;
+  readonly number?: number | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   readonly selectedHost?: string | undefined;
   readonly selectedAccountId?: string | undefined;
@@ -335,6 +348,19 @@ function usePendingListEntries(
 const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurfaceId>[0]) =>
   pullRequestSurfaceId({ ...target, repository: target.repository.toLowerCase() });
 
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
+
+function sliceSearchText(value: string) {
+  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
+}
+
+function searchString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
+}
+
 function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const values = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []).slice(
     0,
@@ -344,7 +370,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = rawValue.trim().slice(0, 200);
+    const value = sliceSearchText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -355,54 +381,41 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
 }
 
 export const Route = createFileRoute("/_chat/pull-requests")({
+  // Include every optional key as explicit undefined when invalid so raw parent search values do
+  // not survive the router's search merge.
   validateSearch: (raw: Record<string, unknown>): PullRequestsSearch => ({
-    ...(typeof raw.selectedUrl === "string" ? { selectedUrl: raw.selectedUrl.slice(0, 4096) } : {}),
+    selectedUrl: searchString(raw.selectedUrl, 4096),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
     state:
       raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
-    ...(SORT_OPTIONS.some((option) => option.value === raw.sort)
-      ? { sort: raw.sort as PullRequestListSort }
-      : {}),
-    ...(typeof raw.repository === "string" && raw.repository
-      ? { repository: raw.repository.slice(0, 200) }
-      : {}),
-    ...(typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
-      ? { number: raw.number }
-      : {}),
-    ...(typeof raw.projectId === "string" && raw.projectId
-      ? { projectId: raw.projectId as ProjectId }
-      : {}),
-    ...(typeof raw.environmentId === "string" && raw.environmentId
-      ? { environmentId: raw.environmentId as EnvironmentId }
-      : {}),
-    ...(typeof raw.host === "string" && raw.host ? { host: raw.host.slice(0, 200) } : {}),
-    ...(typeof raw.selectedProjectId === "string" && raw.selectedProjectId
-      ? { selectedProjectId: raw.selectedProjectId as ProjectId }
-      : {}),
-    ...(typeof raw.selectedAccountId === "string" && raw.selectedAccountId.trim()
-      ? { selectedAccountId: raw.selectedAccountId.trim().slice(0, 200) }
-      : {}),
-    ...(typeof raw.selectedHost === "string" && raw.selectedHost
-      ? { selectedHost: raw.selectedHost.slice(0, 200) }
-      : {}),
-    ...(typeof raw.selectedEnvironmentId === "string" && raw.selectedEnvironmentId
-      ? { selectedEnvironmentId: raw.selectedEnvironmentId as EnvironmentId }
-      : {}),
-    // Always include free-text keys to override numeric values in the parent route's unvalidated search.
-    q: typeof raw.q === "string" && raw.q ? raw.q.slice(0, 200) : undefined,
-    ...(raw.draft === "only" || raw.draft === "hide" ? { draft: raw.draft } : {}),
-    ...(raw.review === "approved" ||
-    raw.review === "changes-requested" ||
-    raw.review === "review-required" ||
-    raw.review === "none"
-      ? { review: raw.review }
-      : {}),
-    ...(raw.checks === "passing" || raw.checks === "failing" ? { checks: raw.checks } : {}),
-    author:
-      typeof raw.author === "string" && raw.author.trim()
-        ? raw.author.trim().slice(0, 200)
+    sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
+      ? (raw.sort as PullRequestListSort)
+      : undefined,
+    repository: searchString(raw.repository, 200),
+    number:
+      typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
+        ? raw.number
         : undefined,
+    projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
+    host: searchString(raw.host, 200),
+    selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
+    selectedAccountId: searchString(raw.selectedAccountId, 200),
+    selectedHost: searchString(raw.selectedHost, 200),
+    selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
+    q: typeof raw.q === "string" && raw.q ? sliceSearchText(raw.q) : undefined,
+    draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
+    review:
+      raw.review === "approved" ||
+      raw.review === "changes-requested" ||
+      raw.review === "review-required" ||
+      raw.review === "none"
+        ? raw.review
+        : undefined,
+    checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
+    author:
+      typeof raw.author === "string" ? sliceSearchText(raw.author.trim()) || undefined : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   }),
   component: PullRequestsForkPage,
@@ -559,10 +572,20 @@ function PullRequestsRouteView() {
     regrown: ReadonlyArray<string>;
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
-  }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+    /** Reads that failed before this page, kept as they were asked so Retry can repeat them. */
+    failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
+  }>({
+    key: filterKey,
+    size: PAGE_SIZE,
+    cursors: null,
+    regrown: [],
+    turn: turnRefreshToken,
+    failed: [],
+  });
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
+  const sentFailed = page.key === filterKey ? page.failed : [];
 
   if (page.key !== filterKey) {
     setPage({
@@ -571,10 +594,11 @@ function PullRequestsRouteView() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   }
 
-  const listTargets = environmentQueries.flatMap(({ environmentId, projectIds }) => {
+  const pagedTargets = environmentQueries.flatMap(({ environmentId, projectIds }) => {
     const cursors = sentCursors?.[environmentId];
     if (sentCursors !== null && cursors === undefined && !sentRegrown.includes(environmentId)) {
       return [];
@@ -596,6 +620,11 @@ function PullRequestsRouteView() {
       },
     ];
   });
+  const pagedKeys = new Set(pagedTargets.map((target) => JSON.stringify(target)));
+  const listTargets = [
+    ...pagedTargets,
+    ...sentFailed.filter((target) => !pagedKeys.has(JSON.stringify(target))),
+  ];
   const listQuery = usePullRequestHostList(listTargets);
 
   /**
@@ -865,6 +894,14 @@ function PullRequestsRouteView() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    if (
+      canContinue &&
+      regrown.length === 0 &&
+      samePullRequestListCursors(nextCursors, sentCursors)
+    ) {
+      listQuery.refresh(listTargets);
+      return;
+    }
     if (canContinue) {
       setPage({
         key: filterKey,
@@ -872,6 +909,8 @@ function PullRequestsRouteView() {
         cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
+        // A failed read has no next cursor; keeping it listed keeps its Retry and its later rows.
+        failed: listQuery.failed,
       });
       return;
     }
@@ -881,6 +920,7 @@ function PullRequestsRouteView() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   };
 
@@ -896,6 +936,7 @@ function PullRequestsRouteView() {
       ),
       cursors: null,
       turn: turnRefreshToken,
+      failed: [],
     };
   };
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
@@ -1290,7 +1331,14 @@ function PullRequestsRouteView() {
   const rightPanelMaximized = rightPanelState.isOpen && maximized;
   if (!rightPanelState.isOpen && maximized) setMaximized(false);
   const toggleRightPanelMaximized = () => {
-    if (rightPanelState.isOpen) setMaximized((value) => !value);
+    if (rightPanelState.isOpen) {
+      setMaximized((value) => !value);
+      return;
+    }
+    // A closed panel opens straight into maximized.
+    if (!rightPanelAvailable) return;
+    toggleRightPanel();
+    setMaximized(true);
   };
   const onGuideShown = () => setMaximized(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens URL-linked pull requests in the external right panel store
@@ -1410,6 +1458,7 @@ function PullRequestsRouteView() {
         <RightPanelMaximizeControl
           maximized={rightPanelMaximized}
           onToggle={toggleRightPanelMaximized}
+          shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
         />
       ) : null}
       {panelToggleControls}
@@ -1585,13 +1634,9 @@ function PullRequestsRouteView() {
       involvement={search.involvement}
       involvementOptions={INVOLVEMENT_TABS}
       onInvolvement={(involvement) => updateListScope({ involvement })}
-      filters={
-        typedParsed.filters.draft
-          ? { ...menuFilters, draft: typedParsed.filters.draft }
-          : menuFilters
-      }
+      filters={pullRequestMenuFilters(typedParsed.filters, menuFilters)}
       onFilters={(value) => {
-        const { query, filters: next } = applyPullRequestDraftFilterChange(
+        const { query, filters: next } = applyPullRequestFilterChange(
           typedQuery,
           menuFilters,
           value,
@@ -1684,9 +1729,12 @@ function PullRequestsRouteView() {
     useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
     selectSurfaceInUrl(surface);
   };
-  const closeSurface = (surface: PullRequestSurface) => {
+  const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
-    useRightPanelStore.getState().closeSurface(rightPanelRef, surface.id);
+    useRightPanelStore.getState().closeSurfaces(
+      rightPanelRef,
+      surfaces.map((surface) => surface.id),
+    );
     const next = selectActiveRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
       rightPanelRef,
@@ -1730,11 +1778,13 @@ function PullRequestsRouteView() {
       },
     );
   });
+  const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveSurfaceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (activePullRequestSurface === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) closeSurface(activePullRequestSurface);
+    if (!event.repeat && !rightPanelTabsRef.current?.closeSelectedTabs())
+      closeSurfaces([activePullRequestSurface]);
   });
   const toggleRightPanelFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!rightPanelAvailable) return;
@@ -1743,7 +1793,7 @@ function PullRequestsRouteView() {
     if (!event.repeat) toggleRightPanel();
   });
   const toggleRightPanelMaximizedFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!rightPanelState.isOpen) return;
+    if (!rightPanelState.isOpen && !rightPanelAvailable) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) toggleRightPanelMaximized();
@@ -1755,6 +1805,10 @@ function PullRequestsRouteView() {
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
+      if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+      const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
+      if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+        return;
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
       if (command === "rightPanel.toggleMaximized") toggleRightPanelMaximizedFromShortcut(event);
@@ -1772,6 +1826,7 @@ function PullRequestsRouteView() {
 
         {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
           <RightPanelTabs
+            ref={rightPanelTabsRef}
             mode="inline"
             open={rightPanelState.isOpen}
             maximized={rightPanelMaximized}
@@ -1789,9 +1844,8 @@ function PullRequestsRouteView() {
             onActivate={(surface) => {
               if (surface.kind === "pull-request") activateSurface(surface);
             }}
-            onCloseSurface={(surface) => {
-              if (surface.kind === "pull-request") closeSurface(surface);
-            }}
+            onCloseSurface={(surface) => closeSurfaces([surface])}
+            onCloseSelectedSurfaces={closeSurfaces}
             onCloseOtherSurfaces={(surface) => {
               if (surface.kind === "pull-request") closeOtherSurfaces(surface);
             }}
@@ -1799,9 +1853,9 @@ function PullRequestsRouteView() {
               if (surface.kind === "pull-request") closeSurfacesToRight(surface);
             }}
             onCloseAllSurfaces={closeAllSurfaces}
-            onMoveSurface={(surfaceId, toIndex) => {
+            onMoveSurfaces={(surfaceIds, targetId) => {
               if (rightPanelRef !== null)
-                useRightPanelStore.getState().moveSurface(rightPanelRef, surfaceId, toIndex);
+                useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId);
             }}
             onCopyFilePath={() => undefined}
             onAddBrowser={() => undefined}
@@ -2060,9 +2114,11 @@ function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuery: stri
     ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
   };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-  const filters = { ...menuFilters, ...sentParsed.filters };
+  const filters = boundPullRequestFilters(
+    combinePullRequestFilters(menuFilters, sentParsed.filters),
+  );
   const hasFilters = Object.keys(filters).length > 0;
-  const localFilters = { ...menuFilters, ...typedParsed.filters };
+  const localFilters = combinePullRequestFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
@@ -2397,10 +2453,14 @@ function ExpandableSearch({
       <div
         ref={containerRef}
         className="w-56 min-w-24 shrink"
-        onFocus={() => onFocusWithin?.(true)}
+        onFocus={() => {
+          onFocusWithin?.(true);
+          // Open while focused, so Escape clearing the query does not unmount the field.
+          onOpenChange(true);
+        }}
         onBlur={() => {
           onFocusWithin?.(false);
-          if (searchValue.length === 0) onOpenChange(false);
+          onOpenChange(false);
         }}
       >
         {searchInput}
@@ -2418,6 +2478,9 @@ function ExpandableSearch({
     </Button>
   );
 }
+
+const FIND_BLOCKER_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
 
 function PullRequestsColumn({
   refreshing,
@@ -2484,10 +2547,12 @@ function PullRequestsColumn({
   const searchExpanded = searchOpen || searchValue.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener focuses the visible search input on Cmd/Ctrl+F
   useEffect(() => {
+    if (maximizedAway) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
       if (event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
       event.preventDefault();
       if (condensed) setSearchOpen(true);
       const input = (condensed ? topbarSearchRef : inFlowSearchRef).current?.querySelector("input");
@@ -2496,7 +2561,7 @@ function PullRequestsColumn({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [condensed]);
+  }, [condensed, maximizedAway]);
   if (!condensed && searchOpen) setSearchOpen(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves focus to the in-flow search when the topbar input unmounts
   useEffect(() => {

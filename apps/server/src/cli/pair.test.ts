@@ -70,7 +70,7 @@ describe("pair base URL selection", () => {
     expect(resolveDirectPairingBaseUrl({ ...baseState, host: "100.64.0.7" }, "linux")).toBe(
       "http://100.64.0.7:3773",
     );
-    expect(resolveDirectPairingBaseUrl(baseState, "linux")).toBe("http://localhost:3773");
+    expect(resolveDirectPairingBaseUrl(baseState, "linux")).toBe("http://127.0.0.1:3773");
   });
 });
 

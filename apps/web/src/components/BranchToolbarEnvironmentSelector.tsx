@@ -1,6 +1,5 @@
 import { ComposerControl, ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "./ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -25,6 +24,7 @@ import {
   SelectPopup,
   SelectValue,
 } from "./ui/select";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
@@ -80,7 +80,7 @@ function EnvironmentSelector({
 
   const environmentItems = [
     ...(onAutoEnvironment
-      ? [{ value: AUTO_VALUE, label: autoEnvironmentLabel ?? gt("Auto balance") }]
+      ? [{ value: AUTO_VALUE, label: autoEnvironmentLabel ?? gt`Auto balance` }]
       : []),
     ...availableEnvironments.map((env) => ({
       value: environmentValue(env.environmentId),
@@ -89,7 +89,7 @@ function EnvironmentSelector({
     ...(serverUpdate && updateControl
       ? [{ value: UPDATE_VALUE, label: `${updateControl.label} ${serverUpdate.serverLabel}` }]
       : []),
-    ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt("Add to another machine") }] : []),
+    ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
   ];
   const updateTooltip = serverUpdate
     ? `${serverUpdate.serverLabel} ${serverUpdate.serverVersion} → ${serverUpdate.targetVersion}. ${
@@ -110,7 +110,7 @@ function EnvironmentSelector({
     <>
       {environmentIcon}
       <ComposerContextLabel>
-        {activeEnvironment?.label ?? serverUpdate?.serverLabel ?? gt("Run on")}
+        {activeEnvironment?.label ?? serverUpdate?.serverLabel ?? gt`Run on`}
       </ComposerContextLabel>
     </>
   );
@@ -138,22 +138,18 @@ function EnvironmentSelector({
       </span>
     );
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            updateControl?.disabled ? (
-              <span className="inline-flex min-w-0 max-w-full" data-composer-context-control>
-                {lockedRow}
-              </span>
-            ) : (
-              lockedRow
-            )
-          }
-        />
-        <TooltipPopup role={serverUpdate ? "tooltip" : undefined}>
-          {updateTooltip ?? activeEnvironment?.label ?? gt("Run on")}
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          updateControl?.disabled ? (
+            <span className="inline-flex min-w-0 max-w-full" data-composer-context-control>
+              {lockedRow}
+            </span>
+          ) : (
+            lockedRow
+          )
+        }
+        label={updateTooltip ?? activeEnvironment?.label ?? gt`Run on`}
+      />
     );
   }
 
@@ -174,32 +170,32 @@ function EnvironmentSelector({
       }}
       items={environmentItems}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComposerSelectControl
-              size="xs"
-              className="min-w-0 max-w-full"
-              aria-label={gt("Run on")}
-              data-composer-shortcut="composer.host"
-              data-composer-context-control
-            />
-          }
-        >
-          {autoEnvironmentLabel ? (
-            <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
-          ) : (
-            environmentIcon
-          )}
-          <ComposerContextLabel>
-            <SelectValue />
-          </ComposerContextLabel>
-        </TooltipTrigger>
-        <TooltipPopup role={serverUpdate ? "tooltip" : undefined}>
-          {updateTooltip ?? autoEnvironmentLabel ?? activeEnvironment?.label ?? gt("Run on")}
-          {shortcutLabel ? ` · ${shortcutLabel}` : null}
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <ComposerSelectControl
+            size="xs"
+            className="min-w-0 max-w-full"
+            aria-label={gt`Run on`}
+            data-composer-shortcut="composer.host"
+            data-composer-context-control
+          />
+        }
+        label={
+          <>
+            {updateTooltip ?? autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+            {shortcutLabel ? ` · ${shortcutLabel}` : null}
+          </>
+        }
+      >
+        {autoEnvironmentLabel ? (
+          <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
+        ) : (
+          environmentIcon
+        )}
+        <ComposerContextLabel>
+          <SelectValue />
+        </ComposerContextLabel>
+      </SharedTooltipTrigger>
       <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
         <SelectGroup>
           <SelectGroupLabel>
@@ -214,7 +210,7 @@ function EnvironmentSelector({
             >
               <span className="inline-flex items-center gap-1.5">
                 <ScaleIcon className="size-3" aria-hidden="true" />
-                {autoEnvironmentLabel ?? gt("Auto balance")}
+                {autoEnvironmentLabel ?? gt`Auto balance`}
               </span>
             </SelectItem>
           )}

@@ -16,14 +16,15 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   findScopedProject,
+  matchesPullRequestFilters,
+  matchesPullRequestQuery,
   mergePullRequestLists,
+  samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
-  matchesPullRequestFilters,
-  matchesPullRequestQuery,
   pullRequestStatsBatches,
   hasPullRequestDiffStat,
   pullRequestStatsKeysToRequest,
@@ -31,10 +32,14 @@ import {
   pullRequestStatsRequestBatches,
   mergePullRequestDiffStats,
   narrowPullRequestsToFilters,
+  withDiffStat,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   selectedPullRequestAuthor,
+  selectedPullRequestLabels,
   pullRequestLabelChoices,
+  rememberPullRequestAuthors,
+  rememberPullRequestLabels,
   rankPullRequestMatches,
   rankPullRequestsBlockedOnAuthor,
   rankPullRequestsBlockedOnReviewer,
@@ -42,11 +47,11 @@ import {
   scorePullRequestMatch,
   sortPullRequestGroups,
   retainVisiblePullRequestStatsBatches,
-  withDiffStat,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   type EnvironmentPullRequestEntry,
+  type PullRequestDiffStats,
   applyPullRequestOverrides,
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
@@ -144,6 +149,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: publicRow.environmentId,
         projectId: publicRow.projectId,
+        repository: publicRow.repository,
         number: 7,
         additions: 20,
         deletions: 1,
@@ -187,6 +193,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: ENV_1,
         projectId: "project-1",
+        repository: "pingdotgg/t3code",
         number: 1,
         additions: 1,
         deletions: 1,
@@ -222,6 +229,48 @@ describe("visible pull request line-count targets", () => {
     );
   });
 
+  it("keeps diff stats apart by host, and lets an older server's host-less stat stand in", () => {
+    const own = entry({ additions: 0, deletions: 0, number: 42 });
+    const stat = {
+      environmentId: ENV_1,
+      projectId: "project-1",
+      repository: "pingdotgg/t3code",
+      number: 42,
+      deletions: 0,
+    };
+    const mirrored = mergePullRequestDiffStats(new Map(), [
+      { ...stat, host: "gitlab.com", additions: 20 },
+    ]);
+    expect(withDiffStat(own, mirrored)).toEqual(own);
+    expect(
+      withDiffStat(
+        own,
+        mergePullRequestDiffStats(mirrored, [{ ...stat, host: "github.com", additions: 10 }]),
+      ),
+    ).toMatchObject({ additions: 10 });
+    expect(
+      withDiffStat(own, mergePullRequestDiffStats(new Map(), [{ ...stat, additions: 5 }])),
+    ).toMatchObject({ additions: 5 });
+  });
+
+  it("matches diff stats by repository, ignoring case", () => {
+    const own = entry({ additions: 0, deletions: 0, number: 42 });
+    const stat = { environmentId: ENV_1, projectId: "project-1", number: 42, deletions: 2 };
+    const stats = mergePullRequestDiffStats(new Map(), [
+      { ...stat, repository: "other/lib", additions: 120 },
+    ]);
+
+    expect(withDiffStat(own, stats)).toEqual(own);
+    expect(
+      withDiffStat(
+        own,
+        mergePullRequestDiffStats(stats, [
+          { ...stat, repository: "PingDotGG/T3Code", additions: 7 },
+        ]),
+      ),
+    ).toMatchObject({ additions: 7, deletions: 2 });
+  });
+
   it("keeps every per-environment batch within the stats contract limit", () => {
     const entries = Array.from({ length: 501 }, (_, index) =>
       entry({ additions: 0, deletions: 0, number: index + 1 }),
@@ -248,6 +297,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: ENV_1,
         projectId: "project-1",
+        repository: "pingdotgg/t3code",
         number: 1,
         additions: 1,
         deletions: 1,
@@ -287,6 +337,7 @@ describe("visible pull request line-count targets", () => {
       entries.map((item) => ({
         environmentId: ENV_1,
         projectId: item.projectId,
+        repository: item.repository,
         number: item.number,
         additions: item.additions,
         deletions: item.deletions,
@@ -365,6 +416,7 @@ describe("visible pull request line-count targets", () => {
       entries.map((item) => ({
         environmentId: ENV_1,
         projectId: item.projectId,
+        repository: item.repository,
         number: item.number,
         additions: item.additions,
         deletions: item.deletions,
@@ -667,6 +719,23 @@ describe("resolveProjectScope", () => {
   });
 });
 
+describe("matchesPullRequestFilters", () => {
+  it.each([
+    ["passing", [1, 4]],
+    ["failing", [2, 4]],
+  ] as const)("narrows rows by checks:%s and keeps unknown check state", (checks, kept) => {
+    const rows = [
+      entry({ number: 1, checksState: "passing" }),
+      entry({ number: 2, checksState: "failing" }),
+      entry({ number: 3, checksState: "pending" }),
+      entry({ number: 4 }),
+    ];
+    expect(
+      rows.filter((row) => matchesPullRequestFilters(row, { checks })).map((row) => row.number),
+    ).toEqual(kept);
+  });
+});
+
 describe("ranking what a search found", () => {
   const row = (overrides: Partial<PullRequestListEntry> & { number?: number }) =>
     entry({ number: 1, ...overrides });
@@ -674,6 +743,8 @@ describe("ranking what a search found", () => {
   it.each([
     ["welcome wizard", "Add the welcome wizard"],
     ["24", "Upgrade Node to 24"],
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
   ])(
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
@@ -699,6 +770,14 @@ describe("ranking what a search found", () => {
     expect(scorePullRequestMatch(row({ title: "A wizard, of sorts" }), "welcome wizard")).toBe(30);
   });
 
+  it.each([
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["caf\u00e9", "Fix cafe\u0301"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
+  ])("matches a pull request title for query %s", (query, title) => {
+    expect(matchesPullRequestQuery(row({ title }), query)).toBe(true);
+  });
+
   it("answers a number with the pull request that has it, then titles holding it", () => {
     expect(scorePullRequestMatch(row({ number: 42 }), "#42")).toBe(100);
     expect(scorePullRequestMatch(row({ number: 42, title: "Bump to 43" }), "43")).toBe(80);
@@ -716,6 +795,13 @@ describe("ranking what a search found", () => {
     const first = row({ number: 1, updatedAt: "2026-07-01T00:00:00Z" });
     const second = row({ number: 2, updatedAt: "2026-08-01T00:00:00Z" });
     expect(rankPullRequestMatches([first, second], "  ")).toEqual([first, second]);
+  });
+
+  it("matches whitespace-separated terms anywhere in a pull request", () => {
+    const pr = row({ number: 42, title: "Fix bitbucket pull request commit links" });
+    expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
+    expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
+    expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
   });
 });
 
@@ -996,7 +1082,16 @@ describe("blocked-on-me ranking", () => {
 });
 
 describe("line counts that arrive after the rows", () => {
-  const stats = new Map([["env-1 project-1 7", { additions: 42, deletions: 3 }]]);
+  const stats = mergePullRequestDiffStats(new Map(), [
+    {
+      environmentId: "env-1",
+      projectId: "project-1",
+      repository: "pingdotgg/t3code",
+      number: 7,
+      additions: 42,
+      deletions: 3,
+    },
+  ]);
 
   it("fills in a row whose host left the counts for later", () => {
     const row = entry({ number: 7, additions: 0, deletions: 0 });
@@ -1015,34 +1110,40 @@ describe("line counts that arrive after the rows", () => {
 });
 
 describe("merging line counts across keyed stats queries", () => {
+  const stat = (number: number, additions: number, deletions: number) => ({
+    environmentId: "env-1",
+    projectId: "project-1",
+    repository: "pingdotgg/t3code",
+    number,
+    additions,
+    deletions,
+  });
+  const counts = (stats: PullRequestDiffStats, number: number) => {
+    const { additions, deletions } = withDiffStat(
+      entry({ number, additions: 0, deletions: 0 }),
+      stats,
+    );
+    return { additions, deletions };
+  };
+
   it("keeps counts already held while a fresh batch says nothing about them", () => {
-    const held = mergePullRequestDiffStats(new Map(), [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 10, deletions: 2 },
-      { environmentId: "env-1", projectId: "project-1", number: 2, additions: 5, deletions: 1 },
-    ]);
+    const held = mergePullRequestDiffStats(new Map(), [stat(1, 10, 2), stat(2, 5, 1)]);
     const merged = mergePullRequestDiffStats(held, []);
-    expect(merged.get("env-1 project-1 1")).toEqual({ additions: 10, deletions: 2 });
-    expect(merged.get("env-1 project-1 2")).toEqual({ additions: 5, deletions: 1 });
+    expect(counts(merged, 1)).toEqual({ additions: 10, deletions: 2 });
+    expect(counts(merged, 2)).toEqual({ additions: 5, deletions: 1 });
   });
 
   it("replaces a count once its replacement arrives, keeping its neighbours", () => {
-    const held = mergePullRequestDiffStats(new Map(), [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 10, deletions: 2 },
-    ]);
-    const merged = mergePullRequestDiffStats(held, [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 11, deletions: 2 },
-      { environmentId: "env-1", projectId: "project-1", number: 3, additions: 7, deletions: 0 },
-    ]);
-    expect(merged.get("env-1 project-1 1")).toEqual({ additions: 11, deletions: 2 });
-    expect(merged.get("env-1 project-1 3")).toEqual({ additions: 7, deletions: 0 });
+    const held = mergePullRequestDiffStats(new Map(), [stat(1, 10, 2)]);
+    const merged = mergePullRequestDiffStats(held, [stat(1, 11, 2), stat(3, 7, 0)]);
+    expect(counts(merged, 1)).toEqual({ additions: 11, deletions: 2 });
+    expect(counts(merged, 3)).toEqual({ additions: 7, deletions: 0 });
   });
 
   it("does not mutate the map it was handed", () => {
-    const held = new Map([["env-1 project-1 1", { additions: 1, deletions: 1 }]]);
-    mergePullRequestDiffStats(held, [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 2, deletions: 2 },
-    ]);
-    expect(held.get("env-1 project-1 1")).toEqual({ additions: 1, deletions: 1 });
+    const held = mergePullRequestDiffStats(new Map(), [stat(1, 1, 1)]);
+    mergePullRequestDiffStats(held, [stat(1, 2, 2)]);
+    expect(counts(held, 1)).toEqual({ additions: 1, deletions: 1 });
   });
 });
 
@@ -1156,6 +1257,24 @@ describe("remembered pull request list controls", () => {
     const storage = makeStorage();
     storage.setItem("t3.pullRequests.preferences", "{not json");
     expect(readPullRequestListPreferences(storage)).toEqual({ involvement: "all", state: "open" });
+  });
+
+  // regression: a pasted search over 200 characters reset every remembered control
+  it("keeps every control when long text is remembered", () => {
+    const storage = makeStorage();
+    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
+    const text = (value: string) => ({ host: value, q: value, author: value });
+    const controls = { involvement: "authored", state: "merged" } as const;
+    writePullRequestListPreferences(
+      { ...controls, ...text(long), labels: [long, ...labels] },
+      storage,
+    );
+    expect(readPullRequestListPreferences(storage)).toEqual({
+      ...controls,
+      ...text(kept),
+      labels: [kept, ...labels.slice(0, 9)],
+    });
   });
 
   it("falls back when browser policy denies storage", () => {
@@ -1360,6 +1479,27 @@ describe("merging the environments' own listings", () => {
     expect(pullRequestEnvironmentSetKey(["env-2", "env-1"])).toBe(
       pullRequestEnvironmentSetKey(["env-1", "env-2"]),
     );
+  });
+
+  it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
+    const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
+
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/web": "b", "github.com acme/docs": "a" } },
+        asked,
+      ),
+    ).toBe(true);
+    expect(samePullRequestListCursors({ [ENV_1]: { "github.com acme/docs": "a" } }, asked)).toBe(
+      false,
+    );
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "c" } },
+        asked,
+      ),
+    ).toBe(false);
+    expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 
   it("keeps continuations from every project batch on the same environment", () => {
@@ -2015,5 +2155,41 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+
+  it("restores a selected label's color and count from loaded facets or host labels", () => {
+    const loaded = [{ name: "bug", color: "d73a4a", count: 5 }];
+    const hosted = [{ name: "size:XL", color: "d93f0b" }];
+
+    expect(selectedPullRequestLabels(loaded, hosted, ["BUG", "size:xl", "custom"])).toEqual([
+      { name: "bug", color: "d73a4a", count: 5 },
+      { name: "size:XL", color: "d93f0b", count: 0 },
+      { name: "custom", color: null, count: 0 },
+    ]);
+  });
+
+  it("keeps a host-only label's color after the host answers a new search without it", () => {
+    const first = rememberPullRequestLabels([], [{ name: "release-blocker", color: "b60205" }]);
+    const next = rememberPullRequestLabels(first, [{ name: "docs", color: "0075ca" }]);
+
+    expect(selectedPullRequestLabels([], next, ["release-blocker"])).toEqual([
+      { name: "release-blocker", color: "b60205", count: 0 },
+    ]);
+    expect(rememberPullRequestLabels(next, [{ name: "docs", color: "0075ca" }])).toBe(next);
+  });
+
+  it("keeps a host-only author's avatar after the host answers a new search without them", () => {
+    const juliana = { login: "Juliana", name: "Juliana", avatarUrl: "https://host/juliana.png" };
+    const first = rememberPullRequestAuthors([], [juliana]);
+    const next = rememberPullRequestAuthors(first, [actor("theo")]);
+
+    expect(selectedPullRequestAuthor([], next, "juliana")?.actor).toEqual(juliana);
+    expect(rememberPullRequestAuthors(next, [actor("theo")])).toBe(next);
+    expect(rememberPullRequestAuthors(next, [])).toBe(next);
+
+    const moved = { ...juliana, avatarUrl: "https://host/juliana-new.png" };
+    expect(
+      selectedPullRequestAuthor([], rememberPullRequestAuthors(first, [moved]), "juliana")?.actor,
+    ).toEqual(moved);
   });
 });

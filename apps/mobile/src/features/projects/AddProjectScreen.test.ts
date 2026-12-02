@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { act, createElement, isValidElement, type ReactNode } from "react";
+import { act, Children, createElement, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,8 +21,6 @@ const state = vi.hoisted(() => ({
   scopes: new Set<string>(),
   baseDirectory: "",
   projects: [] as string[],
-  trackedFolders: [] as unknown[],
-  scanResult: null as unknown,
   existingProjects: [] as {
     environmentId: string;
     id: string;
@@ -32,9 +30,9 @@ const state = vi.hoisted(() => ({
   }[],
   cloneDestinations: [] as string[],
   createResult: null as Promise<unknown> | null,
-  createSent: null as (() => void) | null,
   createNewResult: null as Promise<unknown> | null,
   startCloneResult: null as Promise<unknown> | null,
+  lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
   waitForProject: vi.fn(),
@@ -79,6 +77,7 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 vi.mock("@react-navigation/native", () => ({
+  useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
     getState: () =>
@@ -143,17 +142,21 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
-// filesystem.browse of `~` answers with the host's home as its parentPath; a scan answers scanResult.
+vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
+vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
+vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
+// Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
     () =>
-    async ({ input }: { input?: { partialPath?: string; workspaceRoot?: string } }) => {
-      if (input?.partialPath === "~") {
-        return AsyncResult.success({ parentPath: "/home/tester", entries: [] });
-      }
-      if (input?.workspaceRoot === undefined) return undefined;
-      return state.scanResult ?? AsyncResult.failure(Cause.fail(new Error("Scan failed")));
-    },
+    ({ input }: { input?: { partialPath?: string; repository?: string } }) =>
+      input?.repository
+        ? state.lookupRepository(input.repository)
+        : Promise.resolve(
+            input?.partialPath === "~"
+              ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
+              : undefined,
+          ),
 }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
 vi.mock("../../state/presentation", () => ({
@@ -174,15 +177,13 @@ vi.mock("../../state/sourceControl", () => ({
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
     createNew: () => state.createNewResult,
-    create: ({ input }: { input: { workspaceRoot: string; trackedFolders?: unknown } }) => {
+    create: ({ input }: { input: { workspaceRoot: string } }) => {
       if (!state.scopes.has(AuthOrchestrationOperateScope)) {
         return Promise.resolve(
           AsyncResult.failure(Cause.fail(new Error("Project creation denied"))),
         );
       }
       state.projects.push(input.workspaceRoot);
-      state.trackedFolders.push(input.trackedFolders);
-      state.createSent?.();
       return state.createResult ?? Promise.resolve(AsyncResult.success(undefined));
     },
   },
@@ -198,6 +199,7 @@ import {
   AddProjectNewScreen,
   AddProjectDestinationScreen,
   AddProjectLocalFolderScreen,
+  AddProjectRepositoryScreen,
   AddProjectSourceScreen,
 } from "./AddProjectScreen";
 import { AddProjectSourceRoute } from "./AddProjectSourceRoute";
@@ -247,6 +249,116 @@ function renderScreen(render: () => ReactNode) {
   act(() => root.render(createElement(Observer)));
   return screen;
 }
+
+it.each([
+  { name: "Back after two submissions in one render", repeatSubmit: true, unmount: true },
+  { name: "Back before the screen unmounts" },
+  { name: "editing the repository name", edit: ["example/corrected"] },
+  { name: "batched edits back to the original name", edit: ["example/corrected", "example/slow"] },
+  { name: "a change to the repository route parameters", changeParams: true },
+  { name: "submitting from a render with stale route parameters", replaceBeforeSubmit: true },
+])(
+  "ignores a pending repository reply after $name",
+  async ({ repeatSubmit, unmount, changeParams, replaceBeforeSubmit, edit }) => {
+    const repository = AsyncResult.success({
+      provider: "github",
+      nameWithOwner: "example/slow",
+      url: "https://github.com/example/slow",
+      sshUrl: "git@github.com:example/slow.git",
+    });
+    const lookup = Promise.withResolvers<typeof repository>();
+    const duplicateLookup = Promise.withResolvers<typeof repository>();
+    state.lookupRepository
+      .mockReset()
+      .mockReturnValueOnce(lookup.promise)
+      .mockReturnValue(duplicateLookup.promise);
+    state.dispatch.mockReset();
+    state.environments = [{ environmentId: "environment", environmentLabel: "Environment" }];
+    state.connectionStates = {};
+    const flow = mountProjectFlow(false, false, false, "AddProjectRepository");
+    flow.setParams({ environmentId: "environment", source: "github" });
+    let screen: ReactNode;
+    function RepositoryScreen() {
+      screen = AddProjectRepositoryScreen({ environmentId: "environment", source: "github" });
+      return null;
+    }
+    function withRepositoryInput(
+      node: ReactNode,
+      action: (input: {
+        onChangeText: (value: string) => void;
+        onSubmitEditing: () => void;
+      }) => void,
+    ): void {
+      Children.forEach(node, (child) => {
+        if (
+          !isValidElement<{
+            children?: ReactNode;
+            onChangeText?: (value: string) => void;
+            onSubmitEditing?: () => void;
+          }>(child)
+        ) {
+          return;
+        }
+        const { onChangeText, onSubmitEditing } = child.props;
+        if (onChangeText && onSubmitEditing) {
+          action({ onChangeText, onSubmitEditing });
+        } else {
+          withRepositoryInput(child.props.children, action);
+        }
+      });
+    }
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(document.createElement("div"));
+    mountedRoots.push(root);
+    await act(() => root.render(createElement(RepositoryScreen)));
+    await act(() => withRepositoryInput(screen, (input) => input.onChangeText("example/slow")));
+    const submit = findAction(screen, "Lookup repository");
+    if (!submit) throw new Error("Repository lookup action missing");
+    try {
+      if (replaceBeforeSubmit) flow.setParams({ source: "gitlab" });
+      await act(() => {
+        if (repeatSubmit) {
+          withRepositoryInput(screen, (input) => input.onSubmitEditing());
+        }
+        void submit();
+      });
+      if (!replaceBeforeSubmit) {
+        expect(state.lookupRepository).toHaveBeenCalledWith("example/slow");
+        if (edit) {
+          await act(() =>
+            withRepositoryInput(screen, (input) => {
+              for (const value of edit) input.onChangeText(value);
+            }),
+          );
+        } else if (changeParams) {
+          flow.setParams({ source: "gitlab" });
+        } else {
+          flow.back();
+        }
+      }
+      if (unmount) await act(() => root.render(null));
+      await act(async () => {
+        lookup.resolve(repository);
+        duplicateLookup.resolve(repository);
+        await lookup.promise;
+      });
+      expect(state.dispatch).not.toHaveBeenCalled();
+      expect(state.lookupRepository).toHaveBeenCalledTimes(replaceBeforeSubmit ? 0 : 1);
+      if (edit) {
+        const submitCorrected = findAction(screen, "Lookup repository");
+        expect(submitCorrected).not.toBeNull();
+        await act(async () => {
+          await submitCorrected?.();
+        });
+        expect(state.lookupRepository).toHaveBeenCalledTimes(2);
+        expect(state.lookupRepository).toHaveBeenLastCalledWith(edit.at(-1));
+      }
+    } finally {
+      state.navigationState = undefined;
+      state.dispatch.mockReset();
+    }
+  },
+);
 
 function cloneAction() {
   const action = findAction(
@@ -348,6 +460,7 @@ function mountProjectFlow(
       "PullRequestFile",
       "NewTaskProject",
       "AddProject",
+      "AddProjectRepository",
       "AddProjectLocal",
       "AddProjectNew",
       "AddProjectDestination",
@@ -548,23 +661,19 @@ describe("local project navigation", () => {
     state.scopes = new Set([AuthOrchestrationOperateScope]);
     state.baseDirectory = baseDirectory;
     state.projects = [];
-    state.trackedFolders = [];
-    state.scanResult = null;
     state.dispatch.mockReset();
     state.alert.mockReset();
     state.waitForProject.mockReset();
     const created = Promise.withResolvers<ReturnType<typeof AsyncResult.success<void>>>();
     const projected = Promise.withResolvers<unknown>();
-    const sent = Promise.withResolvers<void>();
     state.createResult = created.promise;
-    state.createSent = sent.resolve;
     state.waitForProject.mockReturnValue(projected.promise);
     const submit = findAction(
       renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
       "Add project",
     );
     if (!submit) throw new Error("Add project action missing");
-    return { created, projected, sent: sent.promise, submit };
+    return { created, projected, submit };
   }
 
   it("keeps navigation in place and explains a project projection timeout", async () => {
@@ -602,45 +711,6 @@ describe("local project navigation", () => {
     } finally {
       state.existingProjects = [];
     }
-  });
-
-  it("offers the repositories a scan finds before adding the project", async () => {
-    const { created, projected } = setup();
-    state.scanResult = AsyncResult.success({
-      workspaceRoot: "/tmp/t3-mobile-audit-fixture",
-      isGitRepository: false,
-      codeWorkspaceFile: null,
-      folders: ["api", "web"].map((name) => ({
-        path: `/tmp/t3-mobile-audit-fixture/${name}`,
-        name,
-        isGitRepository: true,
-        source: "child",
-      })),
-    });
-    created.resolve(AsyncResult.success(undefined));
-    projected.resolve(null);
-    const root = createRoot(document.createElement("div"));
-    mountedRoots.push(root);
-    let screen: ReactNode;
-    function Observer() {
-      screen = AddProjectLocalFolderScreen({ environmentId: "environment" });
-      return null;
-    }
-    await act(() => root.render(createElement(Observer)));
-    await act(() => findAction(screen, "Add project")?.());
-
-    state.scanResult = null;
-
-    expect(state.projects).toEqual([]);
-    await act(() => findAction(screen, "Add with 2 repositories")?.());
-
-    expect(state.projects).toEqual(["/tmp/t3-mobile-audit-fixture"]);
-    expect(state.trackedFolders).toEqual([
-      [
-        { path: "/tmp/t3-mobile-audit-fixture/api", name: "api" },
-        { path: "/tmp/t3-mobile-audit-fixture/web", name: "web" },
-      ],
-    ]);
   });
 
   it("does not replace a reopened flow when the previous submission finishes", async () => {
@@ -752,12 +822,12 @@ describe("local project navigation", () => {
   ])(
     "waits for projection then selects the draft from $origin",
     async ({ withDraft, withChooser }) => {
-      const { created, projected, sent, submit } = setup();
+      const { created, projected, submit } = setup();
       const navigation = mountProjectFlow(withDraft, withChooser, true);
       const before = navigation.getState();
       const submission = submit();
       created.resolve(AsyncResult.success(undefined));
-      await sent;
+      await created.promise;
       expect(state.projects).toEqual(["/tmp/t3-mobile-audit-fixture"]);
       expect(navigation.getState()).toBe(before);
       projected.resolve({ environmentId: "environment", id: "project" });

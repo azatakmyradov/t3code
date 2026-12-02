@@ -1,9 +1,11 @@
+import type { Msg } from "gt-react";
+
 import type { MessageResolver } from "~/i18n/messages";
 
 /** Static option tables hold `msg()` labels; components resolve them with `useMessages()`. */
-export function resolveFilterOptions<Option extends { readonly label: string }>(
+export function resolveFilterOptions<Option extends { readonly label: string | Msg }>(
   options: ReadonlyArray<Option>,
   resolve: MessageResolver,
-): Option[] {
+): (Omit<Option, "label"> & { readonly label: string })[] {
   return options.map((option) => ({ ...option, label: resolve(option.label) }));
 }
