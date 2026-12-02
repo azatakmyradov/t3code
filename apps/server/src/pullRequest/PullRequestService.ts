@@ -1352,6 +1352,7 @@ export const make = Effect.gen(function* () {
     readonly viewer: string | null;
     readonly error: PullRequestProviderError | null;
     readonly projectId?: ProjectId;
+    readonly workspaceRoot?: string;
     readonly accountId?: string;
     readonly credentialFingerprint?: string;
     readonly context?: Context.Context<never>;
@@ -1361,8 +1362,11 @@ export const make = Effect.gen(function* () {
     readonly viewers: ReadonlyArray<ResolvedViewer>;
   } | null>("t3/PullRequestService/listingSnapshot", { defaultValue: () => null });
   const viewerFor = (project: SupportedProject, viewers: ReadonlyArray<ResolvedViewer>) =>
-    viewers.find((viewer) => viewer.projectId === project.project.id) ??
-    viewers.find((viewer) => viewer.projectId === undefined && viewer.host === project.host);
+    viewers.find(
+      (viewer) =>
+        viewer.projectId === project.project.id &&
+        viewer.workspaceRoot === project.project.workspaceRoot,
+    ) ?? viewers.find((viewer) => viewer.projectId === undefined && viewer.host === project.host);
   const withViewerContext = <A, E>(
     viewer: ResolvedViewer | undefined,
     read: Effect.Effect<A, E>,
@@ -1479,6 +1483,7 @@ export const make = Effect.gen(function* () {
                 host: project.host,
                 kind: project.api.kind,
                 projectId: project.project.id,
+                workspaceRoot: project.project.workspaceRoot,
                 accountId: identity.accountId,
                 viewer: identity.viewer,
                 error: null,
@@ -1492,6 +1497,7 @@ export const make = Effect.gen(function* () {
                 host: project.host,
                 kind: project.api.kind,
                 projectId: project.project.id,
+                workspaceRoot: project.project.workspaceRoot,
                 viewer: null,
                 error,
               }),
@@ -3579,8 +3585,11 @@ export const make = Effect.gen(function* () {
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
-      scopedViewers?.map((viewer) => [viewer.projectId, viewer.credentialFingerprint ?? null]) ??
-        null,
+      scopedViewers?.map((viewer) => [
+        viewer.projectId,
+        viewer.workspaceRoot,
+        viewer.credentialFingerprint ?? null,
+      ]) ?? null,
     ]);
 
   const list: PullRequestService["Service"]["list"] = Effect.fn("PullRequestService.list")(
@@ -4576,7 +4585,12 @@ export const make = Effect.gen(function* () {
           // single account for a host-wide batch would hide other checkouts' private PRs.
           const groups = new Map<string, PullRequestRef[]>();
           for (const ref of refs) {
-            const key = JSON.stringify([ref.projectId, ref.host, ref.expectedAccountId ?? null]);
+            const key = JSON.stringify([
+              ref.projectId,
+              ref.host,
+              ref.repository,
+              ref.expectedAccountId ?? null,
+            ]);
             const group = groups.get(key) ?? [];
             group.push(ref);
             groups.set(key, group);

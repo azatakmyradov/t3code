@@ -689,6 +689,74 @@ it.effect(
     }),
 );
 
+it.effect("lists each tracked repository with the account its own checkout selects", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/ws/web": identityOf("acme/web"),
+      "/ws/api": identityOf("acme/api"),
+    };
+    const accounts: Record<string, string> = { "/ws/web": "personal", "/ws/api": "work" };
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "web", path: "/ws/web", discovered: true },
+            { name: "api", path: "/ws/api", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          withVerifiedCredential: ({ cwd }, use) =>
+            use({
+              accountId: `id-${accounts[cwd]}`,
+              viewer: accounts[cwd]!,
+              credentialFingerprint: `token-${accounts[cwd]}`,
+            }),
+          listChangeRequests: ({ repository }) =>
+            Effect.succeed({
+              items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+          listChangeRequestStats: ({ changeRequests }) =>
+            Effect.succeed(
+              changeRequests.map(({ repository, number }) => ({
+                repository,
+                number,
+                additions: 1,
+                deletions: 0,
+              })),
+            ),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+    const result = yield* service.list({ state: "open", projectIds: ["p1" as ProjectId] });
+    assert.deepStrictEqual(
+      result.entries
+        .map(({ repository, expectedAccountId }) => `${repository} ${expectedAccountId}`)
+        .toSorted(),
+      ["acme/api id-work", "acme/web id-personal"],
+    );
+    const { stats } = yield* service.listStats({
+      refs: [
+        { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 },
+        { projectId: "p1" as ProjectId, repository: "acme/api", number: 2 },
+      ],
+    });
+    assert.deepStrictEqual(
+      stats
+        .map(({ repository, expectedAccountId }) => `${repository} ${expectedAccountId}`)
+        .toSorted(),
+      ["acme/api id-work", "acme/web id-personal"],
+    );
+  }),
+);
+
 it.effect("keeps a repository's line counts apart from its mirror on another host", () =>
   Effect.gen(function* () {
     const identities: Record<string, OrchestrationProjectShell["repositoryIdentity"]> = {
