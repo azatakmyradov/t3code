@@ -103,6 +103,9 @@ describe("AgentActivity widget layout", () => {
     expect(banner).not.toContain("#7dd3fc");
     expect(banner).toContain("Done");
     expect(JSON.stringify(layout.minimal)).not.toContain("2");
+    const expandedLeading = JSON.stringify(layout.expandedLeading);
+    expect(expandedLeading).not.toContain('"children":"2"');
+    expect(expandedLeading).toContain('"children":"Out of date"');
   });
 
   it("switches to the web sidebar's light palette when the scheme is light", () => {

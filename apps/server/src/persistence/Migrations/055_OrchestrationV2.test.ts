@@ -15,7 +15,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 111 }, (_, index) => index + 1),
+        Array.from({ length: 126 }, (_, index) => index + 1),
       );
     }),
   );
@@ -85,6 +85,21 @@ layer("055_OrchestrationV2", (it) => {
         [109, "AgentFeedback"],
         [110, "IssueTrackerAccounts"],
         [111, "Workflows"],
+        [112, "SupersededRunAttemptIndex"],
+        [113, "LayoutCommandApprovals"],
+        [114, "WorkflowSkippedRuns"],
+        [115, "WorkflowRunIndexes"],
+        [116, "WorkflowRunTags"],
+        [117, "ForkHistoryMembership"],
+        [118, "WorkflowMailSender"],
+        [119, "WorkflowPools"],
+        [120, "WorkflowRunSubject"],
+        [121, "PeerLinkReachabilityErrors"],
+        [122, "AgentFeedbackErrorCode"],
+        [123, "WorkflowOpenedRunReceipts"],
+        [124, "WorkflowRunTagIndex"],
+        [125, "PullRequestThreadIndex"],
+        [126, "WorkflowRunReferenceLookup"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -162,6 +177,21 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 109, name: "AgentFeedback" },
         { migration_id: 110, name: "IssueTrackerAccounts" },
         { migration_id: 111, name: "Workflows" },
+        { migration_id: 112, name: "SupersededRunAttemptIndex" },
+        { migration_id: 113, name: "LayoutCommandApprovals" },
+        { migration_id: 114, name: "WorkflowSkippedRuns" },
+        { migration_id: 115, name: "WorkflowRunIndexes" },
+        { migration_id: 116, name: "WorkflowRunTags" },
+        { migration_id: 117, name: "ForkHistoryMembership" },
+        { migration_id: 118, name: "WorkflowMailSender" },
+        { migration_id: 119, name: "WorkflowPools" },
+        { migration_id: 120, name: "WorkflowRunSubject" },
+        { migration_id: 121, name: "PeerLinkReachabilityErrors" },
+        { migration_id: 122, name: "AgentFeedbackErrorCode" },
+        { migration_id: 123, name: "WorkflowOpenedRunReceipts" },
+        { migration_id: 124, name: "WorkflowRunTagIndex" },
+        { migration_id: 125, name: "PullRequestThreadIndex" },
+        { migration_id: 126, name: "WorkflowRunReferenceLookup" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

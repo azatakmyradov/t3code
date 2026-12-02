@@ -4,6 +4,7 @@ import {
   clearSubmittedReview,
   pullRequestReviewKey,
   ReviewDraftDocument,
+  reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts";
 const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
@@ -117,5 +118,13 @@ describe("mobile review draft recovery", () => {
       comments: [{ ...comment, position: { kind: "deleted" as const, oldLine: 12 } }],
     };
     expect(clearSubmittedReview(current, draft).comments).toEqual(current.comments);
+  });
+
+  it("keeps replacing an outdated draft until it is moved to the current head", () => {
+    expect(reviewDraftReplacement(draft, null, "one")).toStrictEqual({});
+    expect(reviewDraftReplacement(draft, "def", "one")).toStrictEqual({ draftId: "one" });
+    expect(reviewDraftReplacement(draft, "abc", "one")).toStrictEqual({
+      resetOnReload: { replacingDraftId: undefined },
+    });
   });
 });

@@ -105,6 +105,7 @@ const makeHarness = Effect.fn("ServerUpdateNoOpTest.makeHarness")(function* (
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -131,6 +132,7 @@ const makeHarness = Effect.fn("ServerUpdateNoOpTest.makeHarness")(function* (
     reconcilePlatform: unexpected,
     remove: unexpected,
     removeRoute: unexpected,
+    setLabel: unexpected,
     reorderRoutes: unexpected,
     removeRelayEnvironments: unexpected,
     setEnabled: unexpected,

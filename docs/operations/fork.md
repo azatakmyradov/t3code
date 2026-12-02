@@ -138,7 +138,7 @@ base64 < ~/Downloads/T3Fork.provisionprofile | pbcopy
 Paste into `MACOS_PROVISIONING_PROFILE`. The profile's team and app ID must match
 the certificate and fork bundle ID. Passkey sign-in also requires the matching
 website's association file and Clerk configuration; see
-[desktop passkeys](connect-setup.md#desktop-passkeys). Signing alone does not
+[desktop passkeys](02_connect-setup.md#desktop-passkeys). Signing alone does not
 register the fork with the upstream website.
 
 ### Create the notarization key

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -27,7 +28,7 @@ import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
 
 const layerStores = Layer.mergeAll(
   EventStore.layer,
-  ProjectionStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   CommandReceipts.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 const layerTest = ProjectionReplay.layer.pipe(Layer.provideMerge(layerStores));

@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -183,6 +184,78 @@ export function selectedPullRequestAuthor(
   );
 }
 
+/** The labels a filter names, as choices: a search that hides one keeps its color and count. */
+export function selectedPullRequestLabels(
+  facets: ReadonlyArray<PullRequestLabelFacet>,
+  hosted: ReadonlyArray<PullRequestLabel>,
+  values: ReadonlyArray<string>,
+): ReadonlyArray<PullRequestLabelFacet> {
+  return values.map((name) => {
+    const key = normalize(name);
+    return (
+      facets.find((facet) => normalize(facet.name) === key) ?? {
+        ...(hosted.find((label) => normalize(label.name) === key) ?? { name, color: null }),
+        count: 0,
+      }
+    );
+  });
+}
+
+/**
+ * The host's answers across a picker's searches, one per key with the newest answer first, so a
+ * choice found by an earlier search keeps its color or avatar. Returns `seen` itself when nothing
+ * changed.
+ */
+function rememberHostAnswers<Item>(
+  seen: ReadonlyArray<Item>,
+  hosted: ReadonlyArray<Item>,
+  key: (item: Item) => string | null,
+  same: (left: Item, right: Item) => boolean,
+): ReadonlyArray<Item> {
+  if (hosted.length === 0) return seen;
+  const answered = new Map<string | null, Item>();
+  for (const item of hosted) {
+    const itemKey = key(item);
+    if (!answered.has(itemKey)) answered.set(itemKey, item);
+  }
+  const next = [...answered.values(), ...seen.filter((held) => !answered.has(key(held)))];
+  const unchanged =
+    next.length === seen.length &&
+    next.every((item, index) => {
+      const held = seen[index];
+      return held !== undefined && same(item, held);
+    });
+  return unchanged ? seen : next;
+}
+
+export function rememberPullRequestLabels(
+  seen: ReadonlyArray<PullRequestLabel>,
+  hosted: ReadonlyArray<PullRequestLabel>,
+): ReadonlyArray<PullRequestLabel> {
+  return rememberHostAnswers(
+    seen,
+    hosted,
+    (label) => normalize(label.name),
+    (left, right) => left.name === right.name && left.color === right.color,
+  );
+}
+
+export function rememberPullRequestAuthors(
+  seen: ReadonlyArray<PullRequestActor>,
+  hosted: ReadonlyArray<PullRequestActor>,
+): ReadonlyArray<PullRequestActor> {
+  return rememberHostAnswers(
+    seen,
+    hosted,
+    (actor) => normalize(actor.login),
+    (left, right) =>
+      left.login === right.login &&
+      left.name === right.name &&
+      left.avatarUrl === right.avatarUrl &&
+      left.isBot === right.isBot,
+  );
+}
+
 export function pullRequestLabelChoices(
   facets: ReadonlyArray<PullRequestLabelFacet>,
   hosted: ReadonlyArray<PullRequestLabel>,
@@ -222,11 +295,12 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
-  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-    .toLowerCase()
-    .includes(normalizedQuery);
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
@@ -272,6 +346,9 @@ export function matchesPullRequestFilters(
       (filters.review === "none"
         ? entry.reviewDecision === undefined
         : entry.reviewDecision === filters.review)) &&
+    (filters.checks === undefined ||
+      entry.checksState === undefined ||
+      entry.checksState === filters.checks) &&
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
     (filters.author === undefined ||
@@ -511,6 +588,7 @@ export function mergePullRequestDiffStats(
     readonly environmentId: string;
     readonly projectId: string;
     readonly host?: string | undefined;
+    readonly repository: string;
     readonly expectedAccountId?: string | undefined;
     readonly number: number;
     readonly additions: number;
@@ -532,21 +610,21 @@ interface PullRequestDiffStatScope {
   readonly environmentId: string;
   readonly projectId: string;
   readonly host?: string | undefined;
+  readonly repository: string;
   readonly expectedAccountId?: string | undefined;
   readonly number: number;
 }
 
-/** Counts are scoped to the credential that read them, even within the same project. */
+/** Counts are scoped to the repository and the credential that read them. */
 const pullRequestDiffStatKey = (row: PullRequestDiffStatScope) =>
-  row.host === undefined && row.expectedAccountId === undefined
-    ? `${row.environmentId} ${row.projectId} ${row.number}`
-    : JSON.stringify([
-        row.environmentId,
-        row.projectId,
-        row.host?.toLowerCase() ?? null,
-        row.expectedAccountId ?? null,
-        row.number,
-      ]);
+  JSON.stringify([
+    row.environmentId,
+    row.projectId,
+    row.host?.toLowerCase() ?? null,
+    row.repository.toLowerCase(),
+    row.expectedAccountId ?? null,
+    row.number,
+  ]);
 
 function pullRequestDiffStatLookupKey(
   row: PullRequestDiffStatScope,
@@ -633,6 +711,25 @@ export function mergePullRequestLists(
   };
 }
 
+/** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
+export function samePullRequestListCursors(
+  left: Readonly<Record<string, PullRequestListCursors>>,
+  right: Readonly<Record<string, PullRequestListCursors>> | null,
+): boolean {
+  if (right === null) return false;
+  const flatten = (cursors: Readonly<Record<string, PullRequestListCursors>>) =>
+    Object.entries(cursors)
+      .flatMap(([environmentId, byRepository]) =>
+        Object.entries(byRepository).map(([key, cursor]) => `${environmentId} ${key} ${cursor}`),
+      )
+      .toSorted();
+  const leftKeys = flatten(left);
+  const rightKeys = flatten(right);
+  return (
+    leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index])
+  );
+}
+
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */
 export function pullRequestListAnsweredEmpty(view: {
   readonly data: MergedPullRequestList | null;
@@ -706,19 +803,19 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = query.trim().toLowerCase();
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
   if (String(entry.number) === number) return 100;
 
-  const title = entry.title.toLowerCase();
+  const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (entry.headBranch.toLowerCase().includes(needle)) return 60;
-  if ((entry.author?.login ?? "").toLowerCase().includes(needle)) return 50;
-  if (entry.repository.toLowerCase().includes(needle)) return 40;
+  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
+  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }

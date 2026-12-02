@@ -1282,6 +1282,7 @@ it.live.each(["before-detach", "after-detach", "before-detach-no-cwd"] as const)
             commandId: CommandId.make(`${name}:bind`),
             threadId,
             worktreePath: targetCwd,
+            expectedWorktreePath: sourceCwd,
           });
           if (continuationOrder === "after-detach") {
             yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
