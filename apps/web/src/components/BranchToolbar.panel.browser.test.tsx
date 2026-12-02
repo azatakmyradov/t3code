@@ -5,6 +5,7 @@ import type { ServerUpdateTarget } from "./ServerUpdateAction";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
 import { act } from "~/../test/render";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -59,27 +60,30 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function render(props: Partial<ComponentProps<typeof BranchToolbar>>) {
+async function render(props: Partial<ComponentProps<typeof BranchToolbar>>) {
+  await getTranslationsSnapshot("en");
   return act(async () =>
     root.render(
-      <ComposerSurface.Shell>
-        <BranchToolbar
-          layout="panel"
-          panelSection="workspace"
-          environmentId={EnvironmentId.make("local")}
-          threadId={ThreadId.make("thread")}
-          projectId={ProjectId.make("project")}
-          worktreePath={state.worktreePath}
-          isServerThread
-          showGitControls
-          envMode="local"
-          envLocked={false}
-          startFromOrigin={false}
-          onStartFromOriginChange={vi.fn()}
-          onEnvModeChange={vi.fn()}
-          {...props}
-        />
-      </ComposerSurface.Shell>,
+      <GTProvider locale="en">
+        <ComposerSurface.Shell>
+          <BranchToolbar
+            layout="panel"
+            panelSection="workspace"
+            environmentId={EnvironmentId.make("local")}
+            threadId={ThreadId.make("thread")}
+            projectId={ProjectId.make("project")}
+            worktreePath={state.worktreePath}
+            isServerThread
+            showGitControls
+            envMode="local"
+            envLocked={false}
+            startFromOrigin={false}
+            onStartFromOriginChange={vi.fn()}
+            onEnvModeChange={vi.fn()}
+            {...props}
+          />
+        </ComposerSurface.Shell>
+      </GTProvider>,
     ),
   );
 }
@@ -199,8 +203,7 @@ it.each([
     const chip = page.getByRole("button", { name: /Build box|Copy update command/ });
     await expect.element(chip).toBeVisible();
     await userEvent.hover(chip);
-    await expect.element(page.getByRole("tooltip")).toMatchTextContent("0.0.30");
-    await expect.element(page.getByRole("tooltip")).toMatchTextContent("0.0.31");
+    await expect.element(page.getByText(/Build box 0\.0\.30 → 0\.0\.31/)).toBeVisible();
     await userEvent.click(chip);
     await vi.waitFor(() =>
       expect(state.writeTextToClipboard).toHaveBeenCalledWith(
