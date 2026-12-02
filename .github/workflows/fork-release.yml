@@ -154,6 +154,14 @@ jobs:
       - name: Verify preload bundle
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
 
+      # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
+      - name: Stage web asset manifest
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
       - name: Upload release bundle
         uses: actions/upload-artifact@v7
         with:
@@ -221,6 +229,13 @@ jobs:
         with:
           name: js-bundle
           path: apps
+      - name: Restore web asset manifest
+        run: |
+          client=apps/server/dist/client
+          if [[ -f "$client/vite-manifest.release.json" ]]; then
+            mkdir -p "$client/.vite"
+            mv "$client/vite-manifest.release.json" "$client/.vite/manifest.json"
+          fi
       - name: Build and validate Linux server archive
         uses: ./.github/actions/build-linux-cli
         with:
