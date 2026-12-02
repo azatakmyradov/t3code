@@ -428,7 +428,6 @@ describe("preview guest input", () => {
       const pressing = guest.send("Input.dispatchMouseEvent", press);
       await pressStarted.promise;
       expect(host.activeElement()).toBe(host.webview);
-      // Another guest takes input before the first one finishes its press.
       const releasing = other.send("Input.dispatchMouseEvent", {
         ...press,
         type: "mouseReleased",

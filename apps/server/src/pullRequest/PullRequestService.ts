@@ -3544,12 +3544,10 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read
-      // again. The cursors precede the scoped viewers at the end of the key.
+      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
-        (exit.value.errors.length === 0 ||
-          (JSON.parse(key) as ReadonlyArray<unknown>).at(-2) === null)
+        (exit.value.errors.length === 0 || (JSON.parse(key) as ReadonlyArray<unknown>)[9] === null)
           ? LIST_CACHE_TTL
           : Duration.zero,
     },

@@ -95,8 +95,7 @@ const settingsJsonRecord = fromJsonStringPretty(Schema.Record(Schema.String, Sch
 const decodeSettingsJsonRecord = Schema.decodeEffect(settingsJsonRecord);
 const encodeSettingsJsonRecord = Schema.encodeEffect(settingsJsonRecord);
 
-// Legacy source control keys stay recoverable until their secret-store migration succeeds.
-const decodePreservedLegacySettingsJsonExit = Schema.decodeUnknownExit(
+const decodeLegacySourceControlSettingsExit = Schema.decodeUnknownExit(
   fromLenientJson(
     Schema.Struct({
       bitbucket: Schema.optionalKey(Schema.Unknown),
@@ -966,7 +965,7 @@ const make = Effect.gen(function* () {
 
       let contents = sparseSettingsJson;
       if (!options.removeLegacySourceControl && (yield* readConfigExists)) {
-        const legacy = decodePreservedLegacySettingsJsonExit(yield* readRawConfig);
+        const legacy = decodeLegacySourceControlSettingsExit(yield* readRawConfig);
         if (
           Exit.isSuccess(legacy) &&
           (legacy.value.bitbucket !== undefined || legacy.value.github !== undefined)

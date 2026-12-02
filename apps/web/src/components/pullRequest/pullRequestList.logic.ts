@@ -615,7 +615,6 @@ interface PullRequestDiffStatScope {
   readonly number: number;
 }
 
-/** Counts are scoped to the repository and the credential that read them. */
 const pullRequestDiffStatKey = (row: PullRequestDiffStatScope) =>
   JSON.stringify([
     row.environmentId,
