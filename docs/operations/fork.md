@@ -59,7 +59,9 @@ Install the first signed build manually. Later versions can be downloaded and
 installed through the app's update button. `T3CODE_DESKTOP_UPDATE_REPOSITORY`
 can select another repository; set it to `none` to package without an update feed.
 Preview builds still have no feed. Mobile builds require your own signing/EAS
-configuration; OTA updates are disabled by default.
+configuration; OTA updates are disabled by default. Upstream's `apps/mobile-nitro` is not adapted
+to the fork: it keeps upstream's identity and lacks per-repository pull request
+accounts, and the fork does not build or ship it.
 
 Inherited release and deployment entry points remain disabled. The separate
 **T3 Fork release** workflow uses GitHub-hosted runners and the existing desktop

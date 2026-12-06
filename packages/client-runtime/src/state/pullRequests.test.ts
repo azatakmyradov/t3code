@@ -327,6 +327,56 @@ it.effect("shares active read identity probes while keeping later reads and muta
   ),
 );
 
+it.effect("keeps concurrent reads for different accounts on their own origin probes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const reads: string[] = [];
+      const clientFor = (local: boolean) =>
+        ({
+          [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]:
+            (input: { expectedAccountId: string }) =>
+              Effect.yieldNow.pipe(
+                Effect.as({
+                  host: "github.com",
+                  provider: "github",
+                  viewer: `viewer-${input.expectedAccountId}`,
+                  accountId: input.expectedAccountId,
+                }),
+              ),
+          [WS_METHODS.pullRequestsSummary]: (input: { expectedAccountId: string }) =>
+            Effect.sync(() => {
+              reads.push(input.expectedAccountId);
+              return null;
+            }),
+        }) as unknown as WsRpcProtocolClient;
+      const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+        clientFor(false),
+        clientFor(true),
+      );
+      const reference = {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 7,
+      };
+      yield* Effect.forEach(
+        ["account-a", "account-b"],
+        (expectedAccountId) =>
+          createPullRequestRouter()(WS_METHODS.pullRequestsSummary, {
+            ...reference,
+            expectedAccountId,
+          }),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+      );
+      expect(reads.toSorted()).toEqual(["account-a", "account-b"]);
+    }),
+  ),
+);
+
 it.effect("keeps concurrent account probes separate without sharing source project metadata", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -389,7 +389,12 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const identity = yield* reads.has(tag)
       ? shareMetadataRead(
           pendingRouting,
-          encodeKey([ref.projectId, ref.host?.toLowerCase() ?? null, ref.repository.toLowerCase()]),
+          encodeKey([
+            ref.projectId,
+            ref.host?.toLowerCase() ?? null,
+            ref.repository.toLowerCase(),
+            ref.expectedAccountId ?? null,
+          ]),
           identityProbe,
         )
       : identityProbe;

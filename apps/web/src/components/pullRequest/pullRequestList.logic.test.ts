@@ -35,7 +35,11 @@ import {
   applyPullRequestOverrides,
   settlePullRequestOverrides,
 } from "./pullRequestList.logic";
-import { pullRequestGroups } from "./pullRequestListGroups.logic";
+import {
+  findPullRequestListEntry,
+  pullRequestGroups,
+  pullRequestListEntryId,
+} from "./pullRequestListGroups.logic";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
@@ -736,5 +740,27 @@ describe("filter picker choices", () => {
       ["julius", 4],
       ["juliana", 0],
     ]);
+  });
+});
+
+describe("findPullRequestListEntry", () => {
+  const row = {
+    environmentId: "env-1",
+    projectId: "project-1",
+    host: "github.com",
+    expectedAccountId: "account-a",
+    repository: "Acme/Web",
+    number: 7,
+  };
+  const rows = new Map([[pullRequestListEntryId(row), row]]);
+
+  it("finds a row for a panel opened without an account", () => {
+    expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: undefined })).toBe(row);
+  });
+
+  it("does not hand one account's row to another account's panel", () => {
+    expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: "account-b" })).toBe(
+      undefined,
+    );
   });
 });

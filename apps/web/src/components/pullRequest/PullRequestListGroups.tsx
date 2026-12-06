@@ -127,7 +127,8 @@ export function PullRequestListGroups({
                   selected={
                     selected?.environmentId === entry.environmentId &&
                     selected.projectId === entry.projectId &&
-                    selected.expectedAccountId === entry.expectedAccountId &&
+                    (selected.expectedAccountId === undefined ||
+                      selected.expectedAccountId === entry.expectedAccountId) &&
                     selected.repository === entry.repository &&
                     selected.host?.toLowerCase() === entry.host.toLowerCase() &&
                     selected.number === entry.number

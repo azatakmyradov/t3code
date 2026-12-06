@@ -91,7 +91,11 @@ import {
   usePullRequestScope,
   type PullRequestsSearch,
 } from "./usePullRequestListView";
-import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
+import {
+  findPullRequestListEntry,
+  pullRequestGroups,
+  pullRequestListEntryId,
+} from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
@@ -1747,16 +1751,7 @@ export function PullRequestsPage() {
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
               listEntry={
-                listedPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
-                ) ??
-                (renderedPullRequestSurface.expectedAccountId === undefined
-                  ? [...listedPullRequestsBySurface.values()].find(
-                      (entry) =>
-                        pullRequestListEntryId({ ...entry, expectedAccountId: undefined }) ===
-                        pullRequestListEntryId(renderedPullRequestSurface),
-                    )
-                  : null) ??
+                findPullRequestListEntry(listedPullRequestsBySurface, renderedPullRequestSurface) ??
                 null
               }
               refreshToken={detailRefreshToken}
@@ -1764,8 +1759,9 @@ export function PullRequestsPage() {
               onActed={(action, phase = "done", reply) => {
                 // From every row held, not the ones on screen: a pull request closed from an open
                 // list has left the screen, and reopening it has to find it anyway.
-                const acted = heldPullRequestsBySurface.get(
-                  pullRequestListEntryId(renderedPullRequestSurface),
+                const acted = findPullRequestListEntry(
+                  heldPullRequestsBySurface,
+                  renderedPullRequestSurface,
                 );
                 if (reply !== undefined) {
                   if (acted !== undefined) {

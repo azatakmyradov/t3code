@@ -23,6 +23,19 @@ import {
 export const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurfaceId>[0]) =>
   pullRequestSurfaceId({ ...target, repository: target.repository.toLowerCase() });
 
+/** A panel opened without an account (thread link, old URL) takes the row any account reads. */
+export function findPullRequestListEntry<E extends Parameters<typeof pullRequestSurfaceId>[0]>(
+  entries: ReadonlyMap<string, E>,
+  target: Parameters<typeof pullRequestSurfaceId>[0],
+): E | undefined {
+  const id = pullRequestListEntryId(target);
+  const exact = entries.get(id);
+  if (exact !== undefined || target.expectedAccountId !== undefined) return exact;
+  return [...entries.values()].find(
+    (entry) => pullRequestListEntryId({ ...entry, expectedAccountId: undefined }) === id,
+  );
+}
+
 /** The held rows narrowed to what the reader asked for, in the groups the list shows. */
 export function pullRequestGroups({
   known,

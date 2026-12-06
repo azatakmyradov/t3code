@@ -1595,7 +1595,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeServerUpdate =
     !automaticEnvironment &&
     serverUpdateEnvironmentId &&
-    versionMismatch &&
+    versionMismatch?.canUpdate &&
     serverUpdateState.status === "idle"
       ? {
           environmentId: serverUpdateEnvironmentId,
