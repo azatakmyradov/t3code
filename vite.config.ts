@@ -626,7 +626,6 @@ export default defineConfig({
         rules: { "t3code/no-untranslated-copy": "error" },
       },
       {
-        // T3 Fork keeps its per-repository account settings in English.
         files: ["apps/web/src/components/settings/SourceControlAccountSettings.tsx"],
         rules: { "t3code/no-untranslated-copy": "off" },
       },

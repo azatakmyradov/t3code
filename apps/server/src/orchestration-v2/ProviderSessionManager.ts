@@ -2514,8 +2514,7 @@ export const layerWithOptions = (
         readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
         /** Unloading kills background terminals, so a handoff keeps a busy child loaded. */
         readonly keepWithPendingWork: boolean;
-        /** KeyedLock is not reentrant, so a caller holding `threadId`'s lock skips retaking it. */
-        readonly holdsThreadLock?: boolean;
+        readonly alreadyLockedThreadId?: ThreadId;
       }) {
         const unloadThread = input.unloadThread;
         if (unloadThread === undefined) return;
@@ -2565,7 +2564,7 @@ export const layerWithOptions = (
               ),
             );
           });
-          yield* input.holdsThreadLock === true && ownerThreadId === input.threadId
+          yield* ownerThreadId === input.alreadyLockedThreadId
             ? unloadIfDetached
             : threadAttachment.withLock(
                 threadAttachmentKey({
@@ -4290,7 +4289,7 @@ export const layerWithOptions = (
                   (providerThread) => providerThread.id !== handoff?.id,
                 ),
                 keepWithPendingWork: handoff !== undefined,
-                holdsThreadLock: true,
+                alreadyLockedThreadId: input.threadId,
               });
             }
             yield* scheduleIdleRelease(input.providerSessionId);

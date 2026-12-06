@@ -202,7 +202,7 @@ jobs:
         run: vp run --parallel --concurrency-limit 2 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/client-runtime' --filter '!@t3tools/shared' --filter '!@t3tools/contracts' test
 
   # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job.
+  # file, not by Chromium, so a second runner (and Vite server) halves the job
   test_web:
     name: Test Web ${{ matrix.shard }}
     runs-on: ubuntu-24.04
@@ -226,7 +226,6 @@ jobs:
           cache: true
           run-install: true
 
-      # The browser project runs React tests in headless Chromium.
       - name: Resolve Playwright version
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
