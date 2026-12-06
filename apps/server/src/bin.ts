@@ -1,9 +1,10 @@
-import { FORK_CLI_COMMAND } from "@t3tools/shared/forkIdentity";
 // @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
+
+import { FORK_CLI_COMMAND } from "@t3tools/shared/forkIdentity";
 
 import { isEntrypoint } from "./entrypoint.ts";
 

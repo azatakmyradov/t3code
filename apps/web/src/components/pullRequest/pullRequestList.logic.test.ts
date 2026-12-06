@@ -758,6 +758,11 @@ describe("findPullRequestListEntry", () => {
     expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: undefined })).toBe(row);
   });
 
+  it("finds a row for an old link without a host or an account", () => {
+    const { host: _host, ...hostless } = row;
+    expect(findPullRequestListEntry(rows, { ...hostless, expectedAccountId: undefined })).toBe(row);
+  });
+
   it("does not hand one account's row to another account's panel", () => {
     expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: "account-b" })).toBe(
       undefined,

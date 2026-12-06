@@ -23,16 +23,31 @@ import {
 export const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurfaceId>[0]) =>
   pullRequestSurfaceId({ ...target, repository: target.repository.toLowerCase() });
 
-/** A panel opened without an account (thread link, old URL) takes the row any account reads. */
+/** A panel opened from a thread link or old URL may lack the host or account its row carries. */
 export function findPullRequestListEntry<E extends Parameters<typeof pullRequestSurfaceId>[0]>(
   entries: ReadonlyMap<string, E>,
   target: Parameters<typeof pullRequestSurfaceId>[0],
 ): E | undefined {
   const id = pullRequestListEntryId(target);
   const exact = entries.get(id);
-  if (exact !== undefined || target.expectedAccountId !== undefined) return exact;
+  if (
+    exact !== undefined ||
+    (target.expectedAccountId !== undefined && target.host !== undefined)
+  ) {
+    return exact;
+  }
   return [...entries.values()].find(
-    (entry) => pullRequestListEntryId({ ...entry, expectedAccountId: undefined }) === id,
+    (entry) =>
+      pullRequestListEntryId({
+        projectId: entry.projectId,
+        repository: entry.repository,
+        number: entry.number,
+        ...(entry.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
+        ...(target.host === undefined || entry.host === undefined ? {} : { host: entry.host }),
+        ...(target.expectedAccountId === undefined
+          ? {}
+          : { expectedAccountId: entry.expectedAccountId }),
+      }) === id,
   );
 }
 
