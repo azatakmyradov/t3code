@@ -758,16 +758,9 @@ describe("findPullRequestListEntry", () => {
     expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: undefined })).toBe(row);
   });
 
-  it("finds a row for an old link without a host or an account", () => {
+  it("does not match a link without a host to a row on some host", () => {
     const { host: _host, ...hostless } = row;
-    expect(findPullRequestListEntry(rows, { ...hostless, expectedAccountId: undefined })).toBe(row);
-  });
-
-  it("does not guess between hosts for an old link without a host", () => {
-    const { host: _host, ...hostless } = row;
-    const otherHost = { ...row, host: "github.example.com" };
-    const bothHosts = new Map([...rows, [pullRequestListEntryId(otherHost), otherHost]]);
-    expect(findPullRequestListEntry(bothHosts, { ...hostless, expectedAccountId: undefined })).toBe(
+    expect(findPullRequestListEntry(rows, { ...hostless, expectedAccountId: undefined })).toBe(
       undefined,
     );
   });

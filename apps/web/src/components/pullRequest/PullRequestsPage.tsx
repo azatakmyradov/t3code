@@ -1186,12 +1186,17 @@ export function PullRequestsPage() {
     if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
   }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
 
-  const inferredHost = selectedProject?.repositoryIdentity
-    ? sourceControlClients.changeRequestHost(
-        selectedProject.repositoryIdentity,
-        selectedProject.repositoryIdentity.provider,
-      )
-    : undefined;
+  // Like the panel, an old link without a host reads its own project's checkout host.
+  const withInferredHost = <S extends PullRequestSurface>(surface: S): S => {
+    if (surface.host !== undefined) return surface;
+    const environmentId = surface.environmentId ?? selectedProject?.environmentId;
+    const identity = projects.find(
+      (project) => project.id === surface.projectId && project.environmentId === environmentId,
+    )?.repositoryIdentity;
+    return identity
+      ? { ...surface, host: sourceControlClients.changeRequestHost(identity, identity.provider) }
+      : surface;
+  };
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
       ? {
@@ -1200,13 +1205,9 @@ export function PullRequestsPage() {
           number: activePullRequestSurface.number,
           projectId: activePullRequestSurface.projectId as ProjectId,
           expectedAccountId: activePullRequestSurface.expectedAccountId,
-          host: activePullRequestSurface.host ?? inferredHost,
+          host: withInferredHost(activePullRequestSurface).host,
         }
       : null;
-  const withInferredHost = (surface: PullRequestSurface): PullRequestSurface =>
-    surface.host === undefined && inferredHost !== undefined
-      ? { ...surface, host: inferredHost }
-      : surface;
 
   const selectSurfaceInUrl = (surface: PullRequestSurface | null) =>
     updateSearch(

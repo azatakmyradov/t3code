@@ -23,34 +23,24 @@ import {
 export const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurfaceId>[0]) =>
   pullRequestSurfaceId({ ...target, repository: target.repository.toLowerCase() });
 
-/** A panel opened from a thread link or old URL may lack the host or account its row carries. */
+/** A panel opened from a thread link may lack the account its row carries. */
 export function findPullRequestListEntry<E extends Parameters<typeof pullRequestSurfaceId>[0]>(
   entries: ReadonlyMap<string, E>,
   target: Parameters<typeof pullRequestSurfaceId>[0],
 ): E | undefined {
   const id = pullRequestListEntryId(target);
   const exact = entries.get(id);
-  if (
-    exact !== undefined ||
-    (target.expectedAccountId !== undefined && target.host !== undefined)
-  ) {
-    return exact;
-  }
-  const matches = [...entries.values()].filter(
+  if (exact !== undefined || target.expectedAccountId !== undefined) return exact;
+  return [...entries.values()].find(
     (entry) =>
       pullRequestListEntryId({
         projectId: entry.projectId,
         repository: entry.repository,
         number: entry.number,
         ...(entry.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
-        ...(target.host === undefined || entry.host === undefined ? {} : { host: entry.host }),
-        ...(target.expectedAccountId === undefined
-          ? {}
-          : { expectedAccountId: entry.expectedAccountId }),
+        ...(entry.host === undefined ? {} : { host: entry.host }),
       }) === id,
   );
-  const hosts = new Set(matches.map((entry) => entry.host?.toLowerCase()));
-  return target.host === undefined && hosts.size > 1 ? undefined : matches[0];
 }
 
 /** The held rows narrowed to what the reader asked for, in the groups the list shows. */
