@@ -36,7 +36,7 @@ export function findPullRequestListEntry<E extends Parameters<typeof pullRequest
   ) {
     return exact;
   }
-  return [...entries.values()].find(
+  const matches = [...entries.values()].filter(
     (entry) =>
       pullRequestListEntryId({
         projectId: entry.projectId,
@@ -49,6 +49,8 @@ export function findPullRequestListEntry<E extends Parameters<typeof pullRequest
           : { expectedAccountId: entry.expectedAccountId }),
       }) === id,
   );
+  const hosts = new Set(matches.map((entry) => entry.host?.toLowerCase()));
+  return target.host === undefined && hosts.size > 1 ? undefined : matches[0];
 }
 
 /** The held rows narrowed to what the reader asked for, in the groups the list shows. */

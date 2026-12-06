@@ -763,6 +763,15 @@ describe("findPullRequestListEntry", () => {
     expect(findPullRequestListEntry(rows, { ...hostless, expectedAccountId: undefined })).toBe(row);
   });
 
+  it("does not guess between hosts for an old link without a host", () => {
+    const { host: _host, ...hostless } = row;
+    const otherHost = { ...row, host: "github.example.com" };
+    const bothHosts = new Map([...rows, [pullRequestListEntryId(otherHost), otherHost]]);
+    expect(findPullRequestListEntry(bothHosts, { ...hostless, expectedAccountId: undefined })).toBe(
+      undefined,
+    );
+  });
+
   it("does not hand one account's row to another account's panel", () => {
     expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: "account-b" })).toBe(
       undefined,

@@ -1186,6 +1186,12 @@ export function PullRequestsPage() {
     if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
   }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
 
+  const inferredHost = selectedProject?.repositoryIdentity
+    ? sourceControlClients.changeRequestHost(
+        selectedProject.repositoryIdentity,
+        selectedProject.repositoryIdentity.provider,
+      )
+    : undefined;
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
       ? {
@@ -1194,16 +1200,13 @@ export function PullRequestsPage() {
           number: activePullRequestSurface.number,
           projectId: activePullRequestSurface.projectId as ProjectId,
           expectedAccountId: activePullRequestSurface.expectedAccountId,
-          host:
-            activePullRequestSurface.host ??
-            (selectedProject?.repositoryIdentity
-              ? sourceControlClients.changeRequestHost(
-                  selectedProject.repositoryIdentity,
-                  selectedProject.repositoryIdentity.provider,
-                )
-              : undefined),
+          host: activePullRequestSurface.host ?? inferredHost,
         }
       : null;
+  const withInferredHost = (surface: PullRequestSurface): PullRequestSurface =>
+    surface.host === undefined && inferredHost !== undefined
+      ? { ...surface, host: inferredHost }
+      : surface;
 
   const selectSurfaceInUrl = (surface: PullRequestSurface | null) =>
     updateSearch(
@@ -1751,8 +1754,10 @@ export function PullRequestsPage() {
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
               listEntry={
-                findPullRequestListEntry(listedPullRequestsBySurface, renderedPullRequestSurface) ??
-                null
+                findPullRequestListEntry(
+                  listedPullRequestsBySurface,
+                  withInferredHost(renderedPullRequestSurface),
+                ) ?? null
               }
               refreshToken={detailRefreshToken}
               tabOnPage
@@ -1761,7 +1766,7 @@ export function PullRequestsPage() {
                 // list has left the screen, and reopening it has to find it anyway.
                 const acted = findPullRequestListEntry(
                   heldPullRequestsBySurface,
-                  renderedPullRequestSurface,
+                  withInferredHost(renderedPullRequestSurface),
                 );
                 if (reply !== undefined) {
                   if (acted !== undefined) {
