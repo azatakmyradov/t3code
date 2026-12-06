@@ -1,13 +1,30 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import * as DateTime from "effect/DateTime";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { msg, plural, part as gtPart } from "gt-react";
+
+import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
+import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { readHostedPairingRequest } from "../../hostedPairing";
+import { m, type MessageResolver } from "../../i18n/messages";
+import { formatDateTimeTimestamp } from "../../timestampFormat";
+import {
+  isLoopbackHostname,
+  type ServerClientSessionRecord,
+  type ServerPairingLinkRecord,
+} from "~/environments/primary";
 import {
   type AdvertisedEndpoint,
   type AuthClientMetadata,
+  type AuthClientSession,
   type AuthGrantScope,
+  type AuthPairingLink,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
   type DesktopServerExposureState,
-  type DesktopUpdateState,
   type DesktopSshEnvironmentTarget,
+  type DesktopUpdateState,
   type DesktopWslState,
   type EnvironmentId,
   type ServerAuthPolicy,
@@ -17,12 +34,6 @@ import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { msg } from "gt-react";
-import { isLoopbackHostname } from "~/environments/primary";
-import { m, type MessageResolver } from "../../i18n/messages";
-import { formatDateTimeTimestamp } from "../../timestampFormat";
 
 /** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
 export function togglePairingScopeSelection(
@@ -163,18 +174,6 @@ export async function applyWslEnableSelection(input: {
   return await bridge.setWslBackendEnabled(true);
 }
 
-export function resolveCurrentOriginPairingUrl(
-  credential: string,
-  currentHref: string = window.location.href,
-): string | null {
-  const url = new URL("/pair", currentHref);
-  // The packaged desktop window loads from t3code://app, which no other device can open.
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
-    return null;
-  }
-  return setPairingTokenOnUrl(url, credential).toString();
-}
-
 export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
   return formatDateTimeTimestamp(value, timestampFormat) || value;
 }
@@ -240,6 +239,169 @@ export function parseManualDesktopSshTarget(
   };
 }
 
+export function parsePairingUrlFields(
+  input: string,
+): { readonly host: string; readonly pairingCode: string } | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  try {
+    const urlLikeInput =
+      /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
+        ? trimmed
+        : `https://${trimmed}`;
+    const url = new URL(urlLikeInput, window.location.origin);
+    const hostedPairingRequest = readHostedPairingRequest(url);
+    if (hostedPairingRequest) {
+      return {
+        host: hostedPairingRequest.host,
+        pairingCode: hostedPairingRequest.token,
+      };
+    }
+
+    const pairingCode = getPairingTokenFromUrl(url);
+    if (!pairingCode) return null;
+    return {
+      host: url.origin,
+      pairingCode,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseRemotePairingFields(
+  input: {
+    readonly host: string;
+    readonly pairingCode: string;
+  },
+  resolve: MessageResolver = m,
+): {
+  readonly host: string;
+  readonly pairingCode: string;
+} {
+  const parsedPairingUrl = parsePairingUrlFields(input.host);
+  if (parsedPairingUrl) return parsedPairingUrl;
+
+  const host = input.host.trim();
+  const pairingCode = input.pairingCode.trim();
+  if (!host) {
+    throw new Error(resolve(msg("Enter a backend host.")));
+  }
+  if (!pairingCode) {
+    throw new Error(resolve(msg("Enter a pairing code.")));
+  }
+  return { host, pairingCode };
+}
+
+export function formatDesktopSshConnectionError(
+  error: unknown,
+  resolve: MessageResolver = m,
+): string {
+  const fallback = resolve(msg("Failed to connect SSH host."));
+  const rawMessage =
+    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
+  const withoutIpcPrefix = rawMessage.replace(
+    /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
+    "",
+  );
+  const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
+  return withoutTaggedErrorPrefix.trim() || fallback;
+}
+
+export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRecord>) {
+  return [...links].toSorted(
+    (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
+  );
+}
+
+export function summarizeAuthorizedClients(
+  sessions: ReadonlyArray<ServerClientSessionRecord>,
+  links: ReadonlyArray<ServerPairingLinkRecord>,
+  resolve: MessageResolver = m,
+): string {
+  const parts = [
+    resolve(
+      msg`${plural(
+        { count: sessions.length },
+        {
+          one: gtPart`${{ count: sessions.length }} client`,
+          other: gtPart`${{ count: sessions.length }} clients`,
+        },
+      )}`,
+    ),
+    links.length > 0
+      ? resolve(
+          msg`${plural(
+            { count: links.length },
+            {
+              one: gtPart`${{ count: links.length }} pairing link`,
+              other: gtPart`${{ count: links.length }} pairing links`,
+            },
+          )}`,
+        )
+      : null,
+  ];
+  return parts.filter((part): part is string => part !== null).join(" · ");
+}
+
+export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSessionRecord>) {
+  return [...sessions].toSorted((left, right) => {
+    if (left.current !== right.current) {
+      return left.current ? -1 : 1;
+    }
+    if (left.connected !== right.connected) {
+      return left.connected ? -1 : 1;
+    }
+    return new Date(right.issuedAt).getTime() - new Date(left.issuedAt).getTime();
+  });
+}
+
+export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): ServerPairingLinkRecord {
+  return {
+    ...pairingLink,
+    scopes: pairingLink.permissions ?? pairingLink.scopes,
+    createdAt: DateTime.formatIso(pairingLink.createdAt),
+    expiresAt: DateTime.formatIso(pairingLink.expiresAt),
+  };
+}
+
+export function toDesktopClientSessionRecord(
+  clientSession: AuthClientSession,
+): ServerClientSessionRecord {
+  return {
+    ...clientSession,
+    scopes: clientSession.permissions ?? clientSession.scopes,
+    issuedAt: DateTime.formatIso(clientSession.issuedAt),
+    expiresAt: DateTime.formatIso(clientSession.expiresAt),
+    lastConnectedAt:
+      clientSession.lastConnectedAt === null
+        ? null
+        : DateTime.formatIso(clientSession.lastConnectedAt),
+  };
+}
+
+export function selectPairingEndpoint(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  defaultEndpointKey?: string | null,
+): AdvertisedEndpoint | null {
+  const availableEndpoints = endpoints.filter((endpoint) => endpoint.status !== "unavailable");
+  if (defaultEndpointKey) {
+    const selectedEndpoint = availableEndpoints.find(
+      (endpoint) => endpointDefaultPreferenceKey(endpoint) === defaultEndpointKey,
+    );
+    if (selectedEndpoint) {
+      return selectedEndpoint;
+    }
+  }
+  return (
+    availableEndpoints.find((endpoint) => endpoint.isDefault) ??
+    availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
+    availableEndpoints.find((endpoint) => endpoint.compatibility.hostedHttpsApp === "compatible") ??
+    null
+  );
+}
+
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
@@ -276,6 +438,60 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   } catch {}
 
   return `${endpoint.provider.id}:${endpoint.reachability}:${scheme}:${endpoint.label}`;
+}
+
+export function resolveAdvertisedEndpointPairingUrl(
+  endpoint: AdvertisedEndpoint,
+  credential: string,
+): string {
+  if (endpoint.compatibility.hostedHttpsApp === "compatible") {
+    return (
+      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+    );
+  }
+  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+}
+
+export function resolveCurrentOriginPairingUrl(
+  credential: string,
+  currentHref: string = window.location.href,
+): string | null {
+  const url = new URL("/pair", currentHref);
+  // The packaged desktop window loads from t3code://app, which no other device can open.
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
+    return null;
+  }
+  return setPairingTokenOnUrl(url, credential).toString();
+}
+
+export function isHostedAppPairingUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.pathname === "/pair" && url.searchParams.has("host");
+  } catch {
+    return false;
+  }
+}
+
+export function endpointShareHint(
+  endpoint: AdvertisedEndpoint,
+  url: string,
+  resolve: MessageResolver = m,
+): string {
+  if (isHostedAppPairingUrl(url)) {
+    return resolve(msg("Opens the hosted app, no install needed"));
+  }
+  switch (endpoint.reachability) {
+    case "lan":
+      return resolve(msg("Devices on the same network"));
+    case "private-network":
+      return resolve(msg("Devices on your private network"));
+    case "public":
+      return resolve(msg("Reachable from anywhere"));
+    case "loopback":
+      return resolve(msg("Clients on this machine"));
+  }
 }
 
 /** An explicit choice while it is listed, else the primary, else a connected environment. */

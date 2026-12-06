@@ -78,7 +78,6 @@ function renderNotes(state: DesktopUpdateState, openExternal = vi.fn().mockResol
   return SidebarUpdateReleaseNotes({
     shell: { openExternal },
     state,
-    tooltip: "Update available",
   });
 }
 

@@ -199,12 +199,7 @@ function PullRequestRowImpl({
               ) : null}
               <PullRequestChangeBreakdownStat
                 environmentId={entry.environmentId}
-                reference={{
-                  projectId: entry.projectId,
-                  host: entry.host,
-                  repository: entry.repository,
-                  number: entry.number,
-                }}
+                reference={pullRequestPanelReference(entry)}
                 additions={entry.additions}
                 deletions={entry.deletions}
                 className="font-mono"

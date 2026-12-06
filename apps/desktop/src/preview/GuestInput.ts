@@ -1,5 +1,4 @@
 // CDP input follows shared window focus; send directly to unfocused guests to avoid typing into the app.
-// Chromium focuses the guest on any mouse event, so agent mouse input runs between noting the app's focus and restoring it.
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -34,6 +33,9 @@ const FOCUSED_CROSS_SITE_FRAME = `(() => {
 
 /** Electron runs editing commands only for CDP keys; exclude clipboard commands to preserve the user's clipboard. */
 const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
+
+/** The queued key's keydown watch, read once its key events have reached the page. */
+const KEY_DOWN = "globalThis.__t3PreviewKeyDown";
 
 const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])
@@ -112,59 +114,46 @@ const evaluate = async (debuggee: Electron.Debugger, expression: string) => {
   return reply.result?.value;
 };
 
-const HELD_FOCUS = "Symbol.for('t3.previewHostFocus')";
-const holdHostFocusScript = `globalThis[${HELD_FOCUS}] = document.activeElement; void 0`;
-const restoreHostFocusScript = (guests: Set<number>) =>
-  `(() => {
-    const previous = globalThis[${HELD_FOCUS}]; delete globalThis[${HELD_FOCUS}];
-    const current = document.activeElement;
-    if (previous === current) return;
-    if (current?.localName !== "webview" || !${JSON.stringify([...guests])}.includes(current.getWebContentsId())) return;
-    if (previous && previous !== current && previous.isConnected) previous.focus({ preventScroll: true });
-    if (document.activeElement === current) current.blur();
-  })()`;
+/** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
+const HOST_FOCUS = "globalThis.__t3PreviewFocus";
 
-// Focus belongs to the host window; overlapping guests must share its original element.
-const heldHostFocus = new WeakMap<
-  Electron.WebContents,
-  {
-    inFlight: number;
-    readonly held: Promise<void>;
-    readonly guests: Set<number>;
-    restoring?: Promise<void>;
-  }
->();
-
-/** Runs an agent's pointer input in a guest the app does not have focused, then hands the app its focus back. */
-const keepingHostFocus = async <A>(webContents: Electron.WebContents, run: () => Promise<A>) => {
+/** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
+const sendPointerPress = async (
+  webContents: Electron.WebContents,
+  dispatch: () => Promise<unknown>,
+) => {
   const host = webContents.hostWebContents;
-  if (!host || host.isDestroyed()) return run();
-  // A host that went away mid-click has no focus left to restore.
-  const inHost = async (script: string) => {
+  if (!host || host.isDestroyed() || webContents.focusedFrame) return dispatch();
+  // Focus in a webview with a press in flight came from that press, so keep the earlier save.
+  await host.executeJavaScript(`(() => {
+    const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
+    const active = document.activeElement;
+    let pressed = false;
     try {
-      await host.executeJavaScript(script);
+      pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
     } catch {}
-  };
-  let hold = heldHostFocus.get(host);
-  while (hold?.restoring) {
-    await hold.restoring;
-    hold = heldHostFocus.get(host);
-  }
-  if (!hold) {
-    hold = { inFlight: 0, held: inHost(holdHostFocusScript), guests: new Set() };
-    heldHostFocus.set(host, hold);
-  }
-  hold.guests.add(webContents.id);
-  hold.inFlight += 1;
+    if (!pressed) {
+      state.saved = active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
+    }
+    state.presses.push(${webContents.id});
+  })()`);
   try {
-    await hold.held;
-    return await run();
+    return await dispatch();
   } finally {
-    hold.inFlight -= 1;
-    if (hold.inFlight === 0) {
-      hold.restoring = inHost(restoreHostFocusScript(hold.guests));
-      await hold.restoring;
-      if (heldHostFocus.get(host) === hold) heldHostFocus.delete(host);
+    if (!host.isDestroyed()) {
+      // Membership check: a host reload starts a new state without this press.
+      await host.executeJavaScript(`(() => {
+        const state = ${HOST_FOCUS};
+        const index = state ? state.presses.indexOf(${webContents.id}) : -1;
+        if (index < 0) return;
+        state.presses.splice(index, 1);
+        if (state.presses.length === 0) delete ${HOST_FOCUS};
+        const current = document.activeElement;
+        try {
+          if (state.saved?.isConnected && current?.tagName === "WEBVIEW" &&
+              current.getWebContentsId() === ${webContents.id}) state.saved.focus({ preventScroll: true });
+        } catch {}
+      })()`);
     }
   }
 };
@@ -358,9 +347,8 @@ const sendPointerCommand = async (
           ? sendToFrame(debuggee, method, routed)
           : debuggee.sendCommand(method, params, sessionId);
       };
-      const host = webContents.hostWebContents;
-      return !webContents.focusedFrame || (host && heldHostFocus.has(host))
-        ? keepingHostFocus(webContents, dispatch)
+      return params["type"] === "mousePressed" || params["type"] === "touchStart"
+        ? sendPointerPress(webContents, dispatch)
         : dispatch();
     });
   pointerCommands.set(webContents, current);
@@ -368,6 +356,59 @@ const sendPointerCommand = async (
     return await current;
   } finally {
     if (pointerCommands.get(webContents) === current) pointerCommands.delete(webContents);
+  }
+};
+
+const keyCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
+
+/**
+ * Electron's input skips a key's editing commands, so they run here unless the page prevented
+ * its keydown, as Chromium does. Keys queue so each reads only its own keydown.
+ */
+const sendKeyCommand = async (
+  webContents: Electron.WebContents,
+  debuggee: Electron.Debugger,
+  params: Record<string, unknown>,
+  beforeDispatch: (() => void) | undefined,
+) => {
+  const commands = editingCommands(params) ?? [];
+  const previous = keyCommands.get(webContents) ?? Promise.resolve();
+  const current = previous
+    .catch(() => {})
+    .then(async () => {
+      // The window's capture listener sees the keydown before any page listener can stop it.
+      if (commands.length > 0) {
+        await evaluate(
+          debuggee,
+          `(() => { const view = ${FOCUSED_DOCUMENT}?.defaultView; if (!view) return 0;
+            const watch = { view, event: null, listener: (event) => { watch.event ??= event; } };
+            ${KEY_DOWN} = watch; view.addEventListener("keydown", watch.listener, true); return 0; })()`,
+        );
+      }
+      const release = `(() => { const watch = ${KEY_DOWN}; delete ${KEY_DOWN};
+        watch?.view.removeEventListener("keydown", watch.listener, true); return watch; })()`;
+      try {
+        beforeDispatch?.();
+        for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
+      } catch (error) {
+        if (commands.length > 0) await evaluate(debuggee, `${release}, 0`);
+        throw error;
+      }
+      // Runs after the page handles the keys, so the reply also waits for them.
+      await evaluate(
+        debuggee,
+        commands.length === 0
+          ? "0"
+          : `(() => { if (${release}?.event?.defaultPrevented) return 0;
+              const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
+      );
+      return {};
+    });
+  keyCommands.set(webContents, current);
+  try {
+    return await current;
+  } finally {
+    if (keyCommands.get(webContents) === current) keyCommands.delete(webContents);
   }
 };
 
@@ -427,21 +468,13 @@ export const sendPageCommand = async (
     beforeDispatch?.();
     return sendToFrame(debuggee, method, routed);
   }
-  beforeDispatch?.();
   switch (method) {
     case "Input.insertText":
+      beforeDispatch?.();
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");
       return {};
-    case "Input.dispatchKeyEvent": {
-      for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
-      const commands = editingCommands(params) ?? [];
-      // Runs after the page handles the keys, so the reply also waits for them.
-      await evaluate(
-        debuggee,
-        `(() => { const doc = ${FOCUSED_DOCUMENT}; for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; })()`,
-      );
-      return {};
-    }
+    case "Input.dispatchKeyEvent":
+      return sendKeyCommand(webContents, debuggee, params, beforeDispatch);
     default:
       throw new Error(`${method} needs the preview to have focus.`);
   }

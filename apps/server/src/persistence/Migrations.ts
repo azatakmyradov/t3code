@@ -137,6 +137,14 @@ import Migration0123 from "./Migrations/123_WorkflowOpenedRunReceipts.ts";
 import Migration0124 from "./Migrations/124_WorkflowRunTagIndex.ts";
 import Migration0125 from "./Migrations/125_PullRequestThreadIndex.ts";
 import Migration0126 from "./Migrations/126_WorkflowRunReferenceLookup.ts";
+import Migration0127 from "./Migrations/127_ScheduledTaskPendingOutcome.ts";
+import Migration0128 from "./Migrations/128_ScheduledRunPromptIndex.ts";
+import Migration0129 from "./Migrations/129_RunRestartContinuationIndex.ts";
+import Migration0130 from "./Migrations/130_PendingSettleScripts.ts";
+import Migration0131 from "./Migrations/131_CleanMessageSearchIndex.ts";
+import Migration0132 from "./Migrations/132_WorkflowRunResultPreviews.ts";
+import Migration0133 from "./Migrations/133_DropCommandReceiptSequenceIndex.ts";
+import Migration0134 from "./Migrations/134_StripStoredToolOutputImageBytes.ts";
 
 export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -268,6 +276,14 @@ export const migrationEntries = [
   [124, "WorkflowRunTagIndex", Migration0124],
   [125, "PullRequestThreadIndex", Migration0125],
   [126, "WorkflowRunReferenceLookup", Migration0126],
+  [127, "ScheduledTaskPendingOutcome", Migration0127],
+  [128, "ScheduledRunPromptIndex", Migration0128],
+  [129, "RunRestartContinuationIndex", Migration0129],
+  [130, "PendingSettleScripts", Migration0130],
+  [131, "CleanMessageSearchIndex", Migration0131],
+  [132, "WorkflowRunResultPreviews", Migration0132],
+  [133, "DropCommandReceiptSequenceIndex", Migration0133],
+  [134, "StripStoredToolOutputImageBytes", Migration0134],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -415,6 +431,14 @@ const UPSTREAM_MIGRATIONS_FROM_61 = [
   "WorkflowRunTagIndex",
   "PullRequestThreadIndex",
   "WorkflowRunReferenceLookup",
+  "ScheduledTaskPendingOutcome",
+  "ScheduledRunPromptIndex",
+  "RunRestartContinuationIndex",
+  "PendingSettleScripts",
+  "CleanMessageSearchIndex",
+  "WorkflowRunResultPreviews",
+  "DropCommandReceiptSequenceIndex",
+  "StripStoredToolOutputImageBytes",
 ] as const;
 
 const FORK_ONLY_MIGRATIONS = [
