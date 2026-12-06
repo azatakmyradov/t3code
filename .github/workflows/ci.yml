@@ -201,11 +201,12 @@ jobs:
       - name: Test
         run: vp run --parallel --concurrency-limit 2 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/client-runtime' --filter '!@t3tools/shared' --filter '!@t3tools/contracts' test
 
+  # Browser tests are bound by the Vite server transforming modules for each
+  # file, not by Chromium, so a second runner (and Vite server) halves the job.
   test_web:
-    name: Test Web and Shared ${{ matrix.shard }}
+    name: Test Web ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # One hosted runner cannot hold the whole browser suite; headless Chromium closes partway.
     strategy:
       fail-fast: false
       matrix:
@@ -224,7 +225,8 @@ jobs:
           node-version-file: package.json
           cache: true
           run-install: true
-      # React tests run through the compiler in headless Chromium.
+
+      # The browser project runs React tests in headless Chromium.
       - name: Resolve Playwright version
         id: playwright_version
         run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
@@ -248,9 +250,9 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
-      # The web suite needs the runner to itself for its large cold imports.
-      - name: Test web
+      - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
       - name: Test shared client packages
         if: matrix.shard == 1
         run: vp run --parallel --concurrency-limit 2 --filter @t3tools/client-runtime --filter @t3tools/shared --filter @t3tools/contracts test

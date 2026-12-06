@@ -66,7 +66,7 @@ export function LinkSeveralEnvironmentsAction({
  * minted on its machine and passed straight to the linking environment; none
  * is ever held in state, shown, or logged.
  */
-function LinkSeveralEnvironmentsDialog({
+export function LinkSeveralEnvironmentsDialog({
   environmentId,
   open,
   onOpenChange,

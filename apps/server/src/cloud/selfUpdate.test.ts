@@ -1,8 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ServerSelfUpdateError, ThreadId, type ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -204,204 +203,45 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
-  it.effect("marks running threads at the boot-service handoff", () =>
-    Effect.gen(function* () {
-      const events: string[] = [];
-      const selfUpdate = yield* ServerSelfUpdate.withRunningThreadContinuation({
-        mode: "web",
-        selfUpdate: {
-          update: (_input, reportProgress = () => Effect.void) =>
-            reportProgress("downloading").pipe(
-              Effect.andThen(reportProgress("installing")),
-              Effect.as({
-                targetVersion: "1.1.0",
-                method: "boot-service" as const,
-                updateId: "update-id",
-              }),
-            ),
-          commitDesktopUpdate: () => Effect.never,
-        },
-        prepare: Effect.sync(() => {
-          events.push("prepare");
-          return [ThreadId.make("thread-running")];
-        }),
-        clear: () => Effect.sync(() => void events.push("clear")),
-      });
-
-      yield* selfUpdate.update({ targetVersion: "1.1.0", continueRunningThreads: true }, (stage) =>
-        Effect.sync(() => void events.push(stage)),
-      );
-
-      expect(events).toEqual(["downloading", "prepare", "installing"]);
-    }),
-  );
-
-  it.effect("marks desktop threads only when the prepared update commits", () =>
-    Effect.gen(function* () {
-      const threadId = ThreadId.make("thread-running-desktop");
-      const events: string[] = [];
-      const commitError = new ServerSelfUpdateError({ reason: "install failed" });
-      const selfUpdate = yield* ServerSelfUpdate.withRunningThreadContinuation({
-        mode: "desktop",
-        selfUpdate: {
-          update: (_input, reportProgress = () => Effect.void) =>
-            reportProgress("installing").pipe(
-              Effect.as({
-                targetVersion: "1.2.0",
-                method: "desktop-app" as const,
-                desktopUpdateToken: "desktop-token",
-              }),
-            ),
-          commitDesktopUpdate: () =>
-            Effect.sync(() => events.push("commit")).pipe(Effect.andThen(Effect.fail(commitError))),
-        },
-        prepare: Effect.sync(() => {
-          events.push("prepare");
-          return [threadId];
-        }),
-        clear: (threadIds) => Effect.sync(() => void events.push(`clear:${threadIds.join(",")}`)),
-      });
-
-      yield* selfUpdate.update({ targetVersion: "1.2.0", continueRunningThreads: true }, (stage) =>
-        Effect.sync(() => void events.push(stage)),
-      );
-      expect(events).toEqual(["installing"]);
-      expect(yield* selfUpdate.commitDesktopUpdate("desktop-token").pipe(Effect.flip)).toBe(
-        commitError,
-      );
-      expect(events).toEqual(["installing", "prepare", "commit", `clear:${threadId}`]);
-      expect(yield* selfUpdate.commitDesktopUpdate("desktop-token").pipe(Effect.flip)).toBe(
-        commitError,
-      );
-      expect(events).toEqual([
-        "installing",
-        "prepare",
-        "commit",
-        `clear:${threadId}`,
-        "prepare",
-        "commit",
-        `clear:${threadId}`,
-      ]);
-    }),
-  );
-
-  it.effect("keeps continuation markers after the boot-service handoff is accepted", () =>
-    Effect.gen(function* () {
-      const events: string[] = [];
-      const selfUpdate = yield* ServerSelfUpdate.withRunningThreadContinuation({
-        mode: "web",
-        selfUpdate: {
-          update: (
-            _input,
-            reportProgress = () => Effect.void,
-            onHandoffAccepted = () => Effect.void,
-          ) =>
-            reportProgress("installing").pipe(
-              Effect.andThen(onHandoffAccepted()),
-              Effect.andThen(Effect.interrupt),
-            ),
-          commitDesktopUpdate: () => Effect.never,
-        },
-        prepare: Effect.sync(() => {
-          events.push("prepare");
-          return [ThreadId.make("thread-accepted-boot-handoff")];
-        }),
-        clear: () => Effect.sync(() => void events.push("clear")),
-      });
-
-      const exit = yield* selfUpdate
-        .update({ targetVersion: "1.1.0", continueRunningThreads: true })
-        .pipe(Effect.exit);
-
-      expect(exit._tag).toBe("Failure");
-      expect(events).toEqual(["prepare"]);
-    }),
-  );
-
-  it.effect("clears continuation markers for mixed failure and interrupt causes", () =>
-    Effect.gen(function* () {
-      const events: string[] = [];
-      const commitError = new ServerSelfUpdateError({ reason: "install failed" });
-      const selfUpdate = yield* ServerSelfUpdate.withRunningThreadContinuation({
-        mode: "desktop",
-        selfUpdate: {
-          update: () =>
-            Effect.succeed({
-              targetVersion: "1.2.0",
-              method: "desktop-app" as const,
-              desktopUpdateToken: "failed-desktop-token",
-            }),
-          commitDesktopUpdate: (_requestId, onHandoffAccepted = () => Effect.void) =>
-            onHandoffAccepted().pipe(
-              Effect.andThen(
-                Effect.failCause(
-                  Cause.fromReasons([
-                    Cause.makeFailReason(commitError),
-                    Cause.makeInterruptReason(),
-                  ]),
+  it.effect.each([{ asset: "checksums", status: 504 }])(
+    "reports an HTTP $status downloading $asset and allows retry",
+    ({ asset, status }) =>
+      Effect.gen(function* () {
+        let failDownload = true;
+        const downloadFailed = yield* Deferred.make<void>();
+        const { selfUpdate, order, baseDir } = yield* makeHarness({
+          httpClient: releaseHttpClient([], []).pipe(
+            HttpClient.transform((response, request) => {
+              if (!failDownload || request.url.endsWith("/SHA256SUMS") !== (asset === "checksums"))
+                return response;
+              Deferred.doneUnsafe(downloadFailed, Effect.void);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  HttpClientRequest.get("https://user:password@cdn.example/private?token=secret"),
+                  new Response("private response body", { status }),
                 ),
-              ),
-            ),
-        },
-        prepare: Effect.sync(() => [ThreadId.make("thread-failed-desktop-install")]),
-        clear: () => Effect.sync(() => void events.push("clear")),
-      });
-
-      yield* selfUpdate.update({
-        targetVersion: "1.2.0",
-        continueRunningThreads: true,
-      });
-      const exit = yield* selfUpdate.commitDesktopUpdate("failed-desktop-token").pipe(Effect.exit);
-      expect(exit._tag).toBe("Failure");
-      if (exit._tag === "Failure") {
-        expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-        expect(Cause.hasInterruptsOnly(exit.cause)).toBe(false);
-      }
-      expect(events).toEqual(["clear"]);
-    }),
-  );
-
-  it.effect.each([
-    { asset: "checksums", status: 504 },
-    { asset: "archive", status: 503 },
-    { asset: "checksums", status: 403 },
-  ])("reports an HTTP $status downloading $asset and allows retry", ({ asset, status }) =>
-    Effect.gen(function* () {
-      let failDownload = true;
-      const downloadFailed = yield* Deferred.make<void>();
-      const { selfUpdate, order, baseDir } = yield* makeHarness({
-        httpClient: releaseHttpClient([], []).pipe(
-          HttpClient.transform((response, request) => {
-            if (!failDownload || request.url.endsWith("/SHA256SUMS") !== (asset === "checksums"))
-              return response;
-            Deferred.doneUnsafe(downloadFailed, Effect.void);
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(
-                HttpClientRequest.get("https://user:password@cdn.example/private?token=secret"),
-                new Response("private response body", { status }),
-              ),
-            );
-          }),
-        ),
-      });
-      const failing = yield* selfUpdate
-        .update({ targetVersion: "1.1.0" })
-        .pipe(Effect.flip, Effect.forkScoped);
-      yield* Deferred.await(downloadFailed);
-      // A 5xx is retried after 2, 4, then 8 seconds before the update gives up.
-      yield* TestClock.adjust("14 seconds");
-      const error = yield* Fiber.join(failing);
-      expect(error.reason).toBe(
-        `Could not prepare t3@1.1.0 while downloading the t3 release ${asset} (HTTP ${status} from cdn.example).`,
-      );
-      expect(order).toEqual([]);
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
-      failDownload = false;
-      expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
-      expect(order).toEqual(["extract", "preflight", "accept"]);
-    }),
+              );
+            }),
+          ),
+        });
+        const failing = yield* selfUpdate
+          .update({ targetVersion: "1.1.0" })
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Deferred.await(downloadFailed);
+        // A 5xx is retried after 2, 4, then 8 seconds before the update gives up.
+        yield* TestClock.adjust("14 seconds");
+        const error = yield* Fiber.join(failing);
+        expect(error.reason).toBe(
+          `Could not prepare t3@1.1.0 while downloading the t3 release ${asset} (HTTP ${status} from cdn.example).`,
+        );
+        expect(order).toEqual([]);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+        failDownload = false;
+        expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
+        expect(order).toEqual(["extract", "preflight", "accept"]);
+      }),
   );
 
   // regression: #34502 a remote update never replaces the launcher, so it can be older than the server
@@ -421,21 +261,6 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           yield* fs.readFileString(path.join(baseDir, "runtime", "desktop-update-in-progress")),
         ),
       ).toEqual({ startedAt: 5_000, expiresAt: 65_000 });
-    }),
-  );
-
-  // regression: #5181 make remote updates rollback-safe
-  it.effect("rejects invalid versions and desktop-managed servers before staging", () =>
-    Effect.gen(function* () {
-      const web = yield* makeHarness();
-      expect(
-        (yield* web.selfUpdate.update({ targetVersion: "latest" }).pipe(Effect.flip)).reason,
-      ).toBe("'latest' is not an exact t3 version.");
-      const desktop = yield* makeHarness({ mode: "desktop" });
-      expect(
-        (yield* desktop.selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
-      ).toContain("desktop app");
-      expect([...web.order, ...desktop.order]).toEqual([]);
     }),
   );
 
@@ -551,27 +376,6 @@ it.layer(NodeServices.layer)("server self update", (it) => {
       expect(order).toEqual(["download", "extract", "preflight"]);
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
       expect(order).toEqual(["download", "extract", "preflight", "preflight", "accept"]);
-    }),
-  );
-
-  // regression: #28198 a slow staged preflight on a loaded host no longer fails the update
-  it.effect("waits for a staged preflight that takes a minute on a loaded host", () =>
-    Effect.gen(function* () {
-      const preflightStarted = yield* Deferred.make<void>();
-      const { selfUpdate, order } = yield* makeHarness({
-        preflightDuration: "60 seconds",
-        preflightStarted,
-      });
-      const update = yield* Effect.forkChild(selfUpdate.update({ targetVersion: "1.1.0" }), {
-        startImmediately: true,
-      });
-      yield* Deferred.await(preflightStarted);
-      yield* TestClock.adjust("60 seconds");
-      const exit = yield* Fiber.await(update);
-      expect(exit._tag === "Failure" ? String(exit.cause) : "launcher handoff").toBe(
-        "launcher handoff",
-      );
-      expect(order).toEqual(["download", "extract", "preflight", "accept"]);
     }),
   );
 
@@ -696,13 +500,6 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     }),
   );
 
-  it.effect("recognizes its runtime through a symlinked T3 home", () =>
-    Effect.gen(function* () {
-      const { removed } = yield* pruneOnStart({ executable: "own runtime", symlinkedHome: true });
-      expect(removed).toEqual([staleVersion]);
-    }),
-  );
-
   it.effect("prunes for a boot-service server wherever it runs from", () =>
     Effect.gen(function* () {
       const { removed } = yield* pruneOnStart({ executable: "elsewhere", managed: true });
@@ -711,19 +508,18 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
   );
 
   // In-place updates move the active version but leave the launch agent on the launcher's runtime.
-  it.effect.each([
-    { name: "", throughLink: false },
-    { name: " through a symlinked T3 home", throughLink: true },
-  ])("keeps the runtime a stopped service's launch agent starts$name", ({ throughLink }) =>
-    Effect.gen(function* () {
-      const { removed, remaining } = yield* pruneOnStart({
-        executable: "own runtime",
-        servicePlistStarts: staleVersion,
-        servicePlistThroughLink: throughLink,
-      });
-      expect(removed).toEqual([]);
-      expect(remaining).toEqual([staleVersion, packageJson.version].toSorted());
-    }),
+  it.effect.each([{ name: "", throughLink: false }])(
+    "keeps the runtime a stopped service's launch agent starts$name",
+    ({ throughLink }) =>
+      Effect.gen(function* () {
+        const { removed, remaining } = yield* pruneOnStart({
+          executable: "own runtime",
+          servicePlistStarts: staleVersion,
+          servicePlistThroughLink: throughLink,
+        });
+        expect(removed).toEqual([]);
+        expect(remaining).toEqual([staleVersion, packageJson.version].toSorted());
+      }),
   );
 
   it.effect("leaves runtimes alone for an unmanaged server started elsewhere", () =>

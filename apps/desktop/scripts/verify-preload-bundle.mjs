@@ -69,7 +69,6 @@ const createSandboxModules = (exposedGlobals) => {
       exposeInMainWorld: (name, api) => exposedGlobals.set(name, api),
     },
     ipcRenderer,
-    webFrame: { getZoomFactor: () => 1 },
     webUtils: {
       getPathForFile: () => "",
     },
@@ -104,11 +103,9 @@ const executeBundle = (source, sandboxModules) => {
     return sandboxModules.get(moduleName);
   };
 
-  const document = Object.assign(new EventTarget(), {
-    fullscreenElement: null,
-    documentElement: { style: { setProperty: () => undefined } },
-  });
-  const window = { document, addEventListener: (_event, listener) => listener() };
+  // A real preload loads with the page's DOM; no page events fire while the bundle runs here.
+  const document = Object.assign(new EventTarget(), { fullscreenElement: null });
+  const window = Object.assign(new EventTarget(), { document });
 
   NodeVM.runInNewContext(
     source,
