@@ -1,5 +1,6 @@
 import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { FORK_CLI_COMMAND } from "@t3tools/shared/forkIdentity";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -215,6 +216,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect unlink",
 ];
 
+const FORK_CLI_COMMAND_PREFIX = new RegExp(`^${FORK_CLI_COMMAND}(?= |$)`, "u");
+
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
@@ -240,6 +243,7 @@ export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
+  const command = subject.replace(FORK_CLI_COMMAND_PREFIX, "t3");
+  if (T3_CLI_COMMANDS.includes(command)) return command;
   return resolveT3ToolName(subject, toolNames) ?? "general";
 };

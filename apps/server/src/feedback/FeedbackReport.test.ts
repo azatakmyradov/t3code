@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { Command } from "effect/cli";
 
+import { FORK_CLI_COMMAND } from "@t3tools/shared/forkIdentity";
+
 import { makeCli } from "../binCli.ts";
 import { resolveFeedbackSubject } from "./FeedbackReport.ts";
 
@@ -19,7 +21,11 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 describe("resolveFeedbackSubject", () => {
   it("keeps every listed t3 command as the subject", () => {
     const paths = listedPaths(makeCli({ cloudEnabled: true }), "");
-    expect(paths).toContain("t3 thread send");
-    expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
+    expect(paths).toContain(`${FORK_CLI_COMMAND} thread send`);
+    expect(
+      paths.filter(
+        (path) => resolveFeedbackSubject(path, []) !== path.replace(FORK_CLI_COMMAND, "t3"),
+      ),
+    ).toEqual([]);
   });
 });
