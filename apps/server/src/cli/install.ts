@@ -1,4 +1,8 @@
-import { FORK_CLI_COMMAND, FORK_NPM_PACKAGE, FORK_REPOSITORY } from "@t3tools/shared/forkIdentity";
+import {
+  FORK_CLI_COMMAND,
+  FORK_INSTALL_SCRIPT_BASE,
+  FORK_NPM_PACKAGE,
+} from "@t3tools/shared/forkIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
@@ -26,8 +30,6 @@ import {
   resolveCliCommand,
   resolveEntryPath,
 } from "./invocation.ts";
-
-const FORK_INSTALL_SCRIPT_BASE = `https://raw.githubusercontent.com/${FORK_REPOSITORY}/main/scripts`;
 
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   reason: Schema.String,

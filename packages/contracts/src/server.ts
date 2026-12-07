@@ -1504,39 +1504,12 @@ export const ServerStartupStatus = Schema.Struct({
 });
 export type ServerStartupStatus = typeof ServerStartupStatus.Type;
 
-export const ServerNpmReleaseInput = Schema.Struct({
-  spec: Schema.String.check(
-    Schema.isMaxLength(64),
-    Schema.isPattern(/^(?:latest|nightly|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/),
-  ),
-});
-export type ServerNpmReleaseInput = typeof ServerNpmReleaseInput.Type;
-
-export const ServerNpmRelease = Schema.Struct({
-  version: Schema.String,
-  databaseMigration: Schema.optionalKey(Schema.Int),
-});
-export type ServerNpmRelease = typeof ServerNpmRelease.Type;
-
-export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseError>()(
-  "ServerNpmReleaseError",
-  { reason: Schema.String },
-) {
-  override get message(): string {
-    return `Could not check the configured npm registry: ${this.reason}`;
-  }
-}
-
 export const ServerSelfUpdateInput = Schema.Struct({
   /** Exact npm version, never a dist-tag, so server and client agree on the request. */
   targetVersion: TrimmedNonEmptyString,
   /** New clients can finish a desktop check without waiting for a restart.
       Omitted by legacy clients, whose success response always means handoff. */
   reportUpToDate: Schema.optionalKey(Schema.Boolean),
-  /** Opt-in recovery for provider turns that are running when the server
-      hands off to its replacement. Missing and false keep restart behavior
-      conservative under version skew. */
-  continueRunningThreads: Schema.optionalKey(Schema.Boolean),
   /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),
   /** The target release's highest migration; the host refuses to leave Nightly without it. */

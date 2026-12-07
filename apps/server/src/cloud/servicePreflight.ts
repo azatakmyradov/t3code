@@ -1,3 +1,4 @@
+import { FORK_CLI_COMMAND, FORK_INSTALL_SCRIPT_BASE } from "@t3tools/shared/forkIdentity";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -50,10 +51,10 @@ export function runServicePreflight(input: {
       // A stale `t3` earlier on PATH (an old npm/nvm global) makes `t3 service install`
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
-        `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh\`.`,
-        `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
-        "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
+        `The installed service launcher speaks protocol ${launcherProtocol}, but ${FORK_CLI_COMMAND}@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
+        `On the server machine, install this exact CLI: \`curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${version} sh\`.`,
+        `Check that \`${FORK_CLI_COMMAND} --version\` prints ${version} and that \`which -a ${FORK_CLI_COMMAND}\` lists no older ${FORK_CLI_COMMAND} (such as an npm or nvm install) first, then run \`~/.local/bin/${FORK_CLI_COMMAND} service install\` (the installer's default path).`,
+        `Updating the desktop app does not update this CLI, and \`${FORK_CLI_COMMAND} service update\` only repairs the service with whichever CLI runs it.`,
       ].join(" "),
     };
   }

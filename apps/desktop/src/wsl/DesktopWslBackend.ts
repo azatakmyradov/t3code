@@ -1,3 +1,8 @@
+import {
+  FORK_APP_NAME,
+  FORK_CLI_COMMAND,
+  FORK_INSTALL_SCRIPT_BASE,
+} from "@t3tools/shared/forkIdentity";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -128,7 +133,7 @@ export const layer = Layer.effect(
                 Ref.set(
                   preflightErrorRef,
                   Option.some(
-                    "Another T3 Code server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try `t3 update` in the distro. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI in the distro. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command.",
+                    `Another ${FORK_APP_NAME} server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try \`${FORK_CLI_COMMAND} update\` in the distro. If the older launcher cannot update, run \`${FORK_CLI_COMMAND} service uninstall\` and optionally reinstall with \`${FORK_CLI_COMMAND} service install\` from a current CLI in the distro. If \`${FORK_CLI_COMMAND}\` is missing or outdated, install it with \`curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | sh\`, and pass \`--base-dir\` with the service's T3 home to each command.`,
                   ),
                 ),
               ),
