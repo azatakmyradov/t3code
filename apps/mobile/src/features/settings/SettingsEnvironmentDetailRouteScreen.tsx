@@ -175,13 +175,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 return;
               const result = await updateServer({
                 environmentId,
-                input: {
-                  targetVersion,
-                  ...(capabilities.serverUpdateThreadContinuation &&
-                  config?.settings.continueThreadsAfterServerUpdate
-                    ? { continueRunningThreads: true }
-                    : {}),
-                },
+                input: { targetVersion },
               });
               if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
               appAtomRegistry.set(environmentReleaseCheckAtom(environmentId), Atom.Reset);

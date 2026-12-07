@@ -86,35 +86,6 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
 }
 
 describe("collectServerUpdateTargets", () => {
-  it("retains the continuation preference for compatible remote update targets", () => {
-    const remote = machine("remote", "0.0.40", "boot-service");
-    const config = remote.serverConfig!;
-    const { targets } = collectServerUpdateTargets(
-      [
-        {
-          ...remote,
-          serverConfig: {
-            ...config,
-            environment: {
-              ...config.environment,
-              capabilities: {
-                ...config.environment.capabilities,
-                serverUpdateThreadContinuation: true,
-              },
-            },
-            settings: { continueThreadsAfterServerUpdate: true },
-          },
-        },
-      ],
-      "0.0.50",
-    );
-    expect(targets).toHaveLength(1);
-    expect(targets[0]).toMatchObject({
-      threadContinuation: true,
-      continueThreadsAfterServerUpdate: true,
-    });
-  });
-
   it("excludes unknown and foreign distributions from update-all, including desktops", () => {
     const unknown = machine("unknown", "0.0.40", "boot-service");
     const foreign = machine("upstream", "0.0.40", "desktop-managed");
@@ -741,8 +712,6 @@ describe("resolveRestoredRetry", () => {
       platform: { os: "linux", arch: "x64" },
       installation: undefined,
       desktopAppUpdate: false,
-      threadContinuation: false,
-      continueThreadsAfterServerUpdate: false,
       targetVersion: "0.1.12",
     });
     const run = { localVersion: null, phase: "servers" as const, restartAt: null, machines: [] };

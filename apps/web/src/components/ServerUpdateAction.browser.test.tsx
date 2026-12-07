@@ -16,7 +16,6 @@ const testState = vi.hoisted(() => ({
   updateServer: vi.fn(),
   toast: vi.fn(),
   clipboard: vi.fn(),
-  continueThreadsAfterServerUpdate: false,
   sessionAtom: null as unknown,
 }));
 
@@ -29,16 +28,6 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
     },
     isCopied: false,
   })) as never,
-}));
-vi.mock(import("~/hooks/useSettings"), async (original) => ({
-  ...(await original()),
-  useEnvironmentSettings: ((
-    _environmentId: EnvironmentId,
-    selector: (settings: { continueThreadsAfterServerUpdate: boolean }) => unknown,
-  ) =>
-    selector({
-      continueThreadsAfterServerUpdate: testState.continueThreadsAfterServerUpdate,
-    })) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => {
   const actual = await original();
@@ -104,7 +93,6 @@ function setup(): Disposable {
   testState.updateServer.mockReset();
   testState.toast.mockReset();
   testState.clipboard.mockReset();
-  testState.continueThreadsAfterServerUpdate = false;
   testState.sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   resetConfirmDialogForTests();
   return {
@@ -386,33 +374,6 @@ describe("ServerUpdateAction", () => {
       description: "Desktop app relaunched on 0.0.34.",
     });
   });
-
-  it("leaves thread continuation off by default", async () => {
-    using _state = setup();
-    testState.updateServer.mockResolvedValue(success());
-
-    await using screen = await renderAction({ threadContinuation: true });
-    await click(screen, "Update");
-
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      input: { targetVersion: "0.0.31" },
-    });
-  });
-
-  it("applies the saved thread continuation preference automatically", async () => {
-    using _state = setup();
-    testState.updateServer.mockResolvedValue(success());
-    testState.continueThreadsAfterServerUpdate = true;
-
-    await using screen = await renderAction({ threadContinuation: true });
-    await click(screen, "Update");
-
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      input: { targetVersion: "0.0.31", continueRunningThreads: true },
-    });
-  });
 });
 
 describe("ServerUpdatesAction", () => {
@@ -422,16 +383,12 @@ describe("ServerUpdatesAction", () => {
       serverLabel: "Laptop",
       selfUpdate: "boot-service",
       targetVersion: "0.0.31",
-      threadContinuation: true,
-      continueThreadsAfterServerUpdate: true,
     },
     {
       environmentId: "batch-b" as EnvironmentId,
       serverLabel: "Office",
       selfUpdate: "respawn",
       targetVersion: "0.0.31",
-      threadContinuation: true,
-      continueThreadsAfterServerUpdate: false,
     },
     {
       environmentId: "batch-c" as EnvironmentId,
@@ -443,17 +400,14 @@ describe("ServerUpdatesAction", () => {
 
   const mount = (batch = targets) => renderUpdate(<ServerUpdatesAction targets={batch} />);
 
-  it("updates both supported machines with their own continuation preference and skips the manual machine", async () => {
+  it("updates both supported machines and skips the manual machine", async () => {
     using _state = setup();
     testState.updateServer.mockResolvedValue(success());
     await using screen = await mount();
     await click(screen, "Update all");
 
     expect(testState.updateServer.mock.calls.map(([target]) => target)).toEqual([
-      {
-        environmentId: "batch-a",
-        input: { targetVersion: "0.0.31", continueRunningThreads: true },
-      },
+      { environmentId: "batch-a", input: { targetVersion: "0.0.31" } },
       { environmentId: "batch-b", input: { targetVersion: "0.0.31" } },
     ]);
     expect(testState.toast.mock.calls.map(([toast]) => toast.title)).toEqual([

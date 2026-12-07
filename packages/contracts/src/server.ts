@@ -1533,10 +1533,6 @@ export const ServerSelfUpdateInput = Schema.Struct({
   /** New clients can finish a desktop check without waiting for a restart.
       Omitted by legacy clients, whose success response always means handoff. */
   reportUpToDate: Schema.optionalKey(Schema.Boolean),
-  /** Opt-in recovery for provider turns that are running when the server
-      hands off to its replacement. Missing and false keep restart behavior
-      conservative under version skew. */
-  continueRunningThreads: Schema.optionalKey(Schema.Boolean),
   /** Desktop-managed hosts move their app to this update track first. Sent only for a track switch. */
   channel: Schema.optionalKey(DesktopUpdateChannelSchema),
   /** The target release's highest migration; the host refuses to leave Nightly without it. */

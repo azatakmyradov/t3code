@@ -433,7 +433,6 @@ import {
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
-  supportsServerUpdateThreadContinuation,
 } from "../versionSkew";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
@@ -1588,7 +1587,6 @@ export default function ChatView(props: ChatViewProps) {
   const versionMismatchSelfUpdate = resolveServerSelfUpdateCapability(serverConfig);
   const versionMismatchInstallation = serverConfig?.environment.capabilities.serverInstallation;
   const versionMismatchDesktopAppUpdate = supportsDesktopAppUpdate(serverConfig);
-  const versionMismatchThreadContinuation = supportsServerUpdateThreadContinuation(serverConfig);
   const serverUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(serverUpdateEnvironmentId),
   );
@@ -1608,7 +1606,6 @@ export default function ChatView(props: ChatViewProps) {
           selfUpdate: versionMismatchSelfUpdate,
           installation: versionMismatchInstallation,
           desktopAppUpdate: versionMismatchDesktopAppUpdate,
-          threadContinuation: versionMismatchThreadContinuation,
         }
       : null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
