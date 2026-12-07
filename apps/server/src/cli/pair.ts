@@ -6,6 +6,11 @@ import {
   PortSchema,
 } from "@t3tools/contracts";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
+import {
+  FORK_APP_NAME,
+  FORK_CLI_COMMAND,
+  FORK_INSTALL_SCRIPT_BASE,
+} from "@t3tools/shared/forkIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
@@ -92,8 +97,8 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
 ) {
   override get message(): string {
     return [
-      `The running T3 Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
-      `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
+      `The running ${FORK_APP_NAME} server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
+      `Install the matching CLI and pair with it: \`${this.pairCommand}\`.`,
     ].join("\n");
   }
 }
@@ -559,7 +564,11 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand: `${
+            platform === "win32"
+              ? `$env:T3CODE_VERSION="${target.descriptor.serverVersion}"; irm ${FORK_INSTALL_SCRIPT_BASE}/install.ps1 | iex;`
+              : `curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh &&`
+          } ${FORK_CLI_COMMAND} pair${baseDirArgs}`,
         });
       }
 

@@ -6,6 +6,7 @@ export const FORK_CLI_COMMAND = "t3-fork";
 const FORK_NPM_SCOPE = "@azatakmyradov";
 export const FORK_NPM_PACKAGE = `${FORK_NPM_SCOPE}/${FORK_CLI_COMMAND}`;
 export const FORK_REPOSITORY = "azatakmyradov/t3code";
+export const FORK_INSTALL_SCRIPT_BASE = `https://raw.githubusercontent.com/${FORK_REPOSITORY}/main/scripts`;
 export const FORK_DEFAULT_PORT = 4773;
 // Upstream's provider compatibility manifest names upstream releases, so the fork rates
 // providers as the upstream release its code matches. Raise it with each upstream sync.

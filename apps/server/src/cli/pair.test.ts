@@ -446,7 +446,7 @@ describe("t3-fork pair", () => {
           if (Exit.isFailure(exit)) {
             assert.include(
               String(Cause.squash(exit.cause)),
-              `t3@0.0.45 pair --base-dir ${baseDir}`,
+              `install.sh | T3CODE_VERSION=0.0.45 sh && t3-fork pair --base-dir ${baseDir}`,
             );
           }
         }),
