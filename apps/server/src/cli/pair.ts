@@ -564,11 +564,11 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `${
+          // An older launcher can sit earlier on PATH, so run the one just installed.
+          pairCommand:
             platform === "win32"
-              ? `$env:T3CODE_VERSION="${target.descriptor.serverVersion}"; irm ${FORK_INSTALL_SCRIPT_BASE}/install.ps1 | iex;`
-              : `curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh &&`
-          } ${FORK_CLI_COMMAND} pair${baseDirArgs}`,
+              ? `$env:T3CODE_VERSION="${target.descriptor.serverVersion}"; irm ${FORK_INSTALL_SCRIPT_BASE}/install.ps1 | iex; & "$(if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { "$HOME\\.local\\bin" })\\${FORK_CLI_COMMAND}.cmd" pair${baseDirArgs}`
+              : `curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh && "\${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}/${FORK_CLI_COMMAND}" pair${baseDirArgs}`,
         });
       }
 
