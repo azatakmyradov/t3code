@@ -568,7 +568,7 @@ export const pairCommand = Command.make("pair", {
           pairCommand:
             platform === "win32"
               ? `$env:T3CODE_VERSION="${target.descriptor.serverVersion}"; irm ${FORK_INSTALL_SCRIPT_BASE}/install.ps1 | iex; & "$(if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { "$HOME\\.local\\bin" })\\${FORK_CLI_COMMAND}.cmd" pair${baseDirArgs}`
-              : `curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh && "\${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}/${FORK_CLI_COMMAND}" pair${baseDirArgs}`,
+              : `curl -fsSL ${FORK_INSTALL_SCRIPT_BASE}/install.sh | T3CODE_VERSION=${target.descriptor.serverVersion} sh && sh -c '"\${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}/${FORK_CLI_COMMAND}" pair "$@"' sh${baseDirArgs}`,
         });
       }
 
