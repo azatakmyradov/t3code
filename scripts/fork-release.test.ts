@@ -37,6 +37,7 @@ const linuxIt = HostProcess.Platform.defaultValue() === "linux" ? it : it.skip;
 const version = "9.9.9";
 const macArchive = `t3-${version}-darwin-arm64.tar.gz`;
 const linuxArchive = `t3-${version}-linux-x64.tar.gz`;
+const windowsArchive = `t3-${version}-win32-x64.zip`;
 const checksumCommand =
   workflow.jobs.publish?.steps?.find((step) => step.name === "Write archive checksums")?.run ??
   assert.fail("Missing archive checksum command");
@@ -72,12 +73,19 @@ describe("fork release server archives", () => {
     assert.ok(workflow.jobs.publish?.if?.includes("needs.cli_linux_x64.result == 'success'"));
   });
 
-  linuxIt("writes exact checksums for both default archives and optional platforms", () => {
+  it("always builds the Windows x64 desktop and never Windows arm64", () => {
+    assert.equal(workflow.jobs.desktop_win_x64?.if, undefined);
+    assert.equal(workflow.jobs.desktop_win_x64?.with?.arch, "x64");
+    assert.equal(workflow.jobs.desktop_win_arm64, undefined);
+    assert.ok(workflow.jobs.publish?.if?.includes("needs.desktop_win_x64.result == 'success'"));
+  });
+
+  linuxIt("writes exact checksums for the default archives and optional platforms", () => {
     const archives = {
       [macArchive]: "mac runtime",
       [linuxArchive]: "linux runtime",
+      [windowsArchive]: "windows runtime",
       [`t3-${version}-linux-arm64.tar.gz`]: "arm runtime",
-      [`t3-${version}-win32-x64.zip`]: "windows runtime",
     };
     const manifest = writeChecksums(archives);
     for (const [name, content] of Object.entries(archives)) {
@@ -87,18 +95,30 @@ describe("fork release server archives", () => {
     assert.equal(manifest.trim().split("\n").length, Object.keys(archives).length);
   });
 
-  linuxIt("rejects a release with only the Mac archive", () => {
-    assert.throws(() => writeChecksums({ [macArchive]: "mac runtime" }));
-  });
-
-  linuxIt("rejects missing Mac, empty Linux, and Linux archives from the wrong version", () => {
-    assert.throws(() => writeChecksums({ [linuxArchive]: "linux runtime" }));
-    assert.throws(() => writeChecksums({ [macArchive]: "mac runtime", [linuxArchive]: "" }));
+  linuxIt("rejects a release without the Linux archive", () => {
     assert.throws(() =>
-      writeChecksums({
-        [macArchive]: "mac runtime",
-        "t3-9.9.8-linux-x64.tar.gz": "old linux runtime",
-      }),
+      writeChecksums({ [macArchive]: "mac runtime", [windowsArchive]: "windows runtime" }),
     );
   });
+
+  linuxIt(
+    "rejects missing Mac or Windows, empty Linux, and archives from the wrong version",
+    () => {
+      const windows = { [windowsArchive]: "windows runtime" };
+      assert.throws(() => writeChecksums({ [linuxArchive]: "linux runtime", ...windows }));
+      assert.throws(() =>
+        writeChecksums({ [macArchive]: "mac runtime", [linuxArchive]: "linux runtime" }),
+      );
+      assert.throws(() =>
+        writeChecksums({ [macArchive]: "mac runtime", [linuxArchive]: "", ...windows }),
+      );
+      assert.throws(() =>
+        writeChecksums({
+          [macArchive]: "mac runtime",
+          "t3-9.9.8-linux-x64.tar.gz": "old linux runtime",
+          ...windows,
+        }),
+      );
+    },
+  );
 });

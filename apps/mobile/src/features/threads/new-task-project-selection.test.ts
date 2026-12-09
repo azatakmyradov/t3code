@@ -80,6 +80,17 @@ describe("getProjectScopeSelectionTarget", () => {
   });
 });
 
+describe("filterProjectScopes", () => {
+  it("finds a project typed without its accents", () => {
+    const composed = makeScope([makeProject("cv", "environment", { title: "Résumé" })]);
+    const decomposed = makeScope([
+      makeProject("cv", "environment", { title: "Re\u0301sume\u0301" }),
+    ]);
+    expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
+    expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
+  });
+});
+
 describe("newTaskListEnvironmentId", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");

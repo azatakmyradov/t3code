@@ -10,7 +10,7 @@ export const FORK_INSTALL_SCRIPT_BASE = `https://raw.githubusercontent.com/${FOR
 export const FORK_DEFAULT_PORT = 4773;
 // Upstream's provider compatibility manifest names upstream releases, so the fork rates
 // providers as the upstream release its code matches. Raise it with each upstream sync.
-export const FORK_UPSTREAM_VERSION = "0.1.14";
+export const FORK_UPSTREAM_VERSION = "0.1.15";
 // Upstream Clerk allows this renderer origin; OAuth callbacks share its OS handler.
 export const FORK_DESKTOP_SCHEME = "t3code";
 export const FORK_MOBILE_SCHEME = "t3-fork";

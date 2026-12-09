@@ -66,10 +66,11 @@ accounts, and the fork does not build or ship it.
 Inherited release and deployment entry points remain disabled. The separate
 **T3 Fork release** workflow uses GitHub-hosted runners and the existing desktop
 packager through its reusable workflow. By default, it builds the Apple Silicon
-macOS app and CLI, plus a standalone Linux x86-64 server CLI. The Linux archive
-is built and smoke-tested independently of the optional Linux desktop app.
-Enable **Also build Intel Mac, Linux desktop, and Windows** in the dispatch form,
-or pass `-f all_platforms=true`, to build all six desktop platform targets.
+macOS app and CLI, the Windows x64 app and CLI, plus a standalone Linux x86-64
+server CLI. The Linux archive is built and smoke-tested independently of the
+optional Linux desktop app, and the Windows app embeds it for its WSL backend.
+Windows arm64 is not built. Enable **Also build Intel Mac and Linux desktop** in
+the dispatch form, or pass `-f all_platforms=true`, to add those desktop targets.
 It publishes the selected installers, CLI archives, checksums, and desktop update metadata.
 
 The default Linux server asset is `t3-<version>-linux-x64.tar.gz`, with its hash in

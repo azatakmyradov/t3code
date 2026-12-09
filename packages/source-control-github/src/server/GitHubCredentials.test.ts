@@ -34,6 +34,7 @@ function harness(
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
   repositoryAccounts: Record<string, string> = {},
+  activeLogin: string | null = "personal",
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const invocations: Array<SourceControlHost.SourceControlProcessInput> = [];
@@ -41,14 +42,20 @@ function harness(
     Effect.sync(() => {
       calls.push(input.args);
       invocations.push(input);
-      if (input.args[0] === "api")
+      if (input.args[0] === "api" || input.args[0] === "config") {
         return {
           exitCode: ChildProcessSpawner.ExitCode(0),
-          stdout: repositoryAccounts[input.cwd] ?? "",
+          stdout:
+            input.args[0] === "api"
+              ? (repositoryAccounts[input.cwd] ?? "")
+              : activeLogin === null
+                ? ""
+                : `${activeLogin}\n`,
           stderr: "",
           stdoutTruncated: false,
           stderrTruncated: false,
         };
+      }
       const user = input.args[input.args.indexOf("--user") + 1];
       if (input.args.includes("--user") && user !== undefined && signedOut.includes(user)) {
         return {
@@ -77,7 +84,11 @@ function harness(
       }
       return {
         exitCode: ChildProcessSpawner.ExitCode(0),
-        stdout: input.args.includes("--user") ? `token-for-${user}\n` : "active-token\n",
+        // The active login's token is the one gh hands over when no login is named.
+        stdout:
+          !input.args.includes("--user") || user === activeLogin
+            ? "active-token\n"
+            : `token-for-${user}\n`,
         stderr: "",
         stdoutTruncated: false,
         stderrTruncated: false,
@@ -129,14 +140,25 @@ describe("GitHubCredentials", () => {
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
-      expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("active-token");
+      const active = yield* credentials.get("github.com");
+      expect(Redacted.value(active.token)).toBe("active-token");
+      // gh names its active login, so an error can say whose token was refused.
+      expect(active.account).toBe("personal");
+      expect(GitHubCredentials.credentialAccessHint(active)).toContain(
+        "the gh account personal for github.com",
+      );
 
       yield* settings.update({
         sourceControlHosts: {
           github: { hosts: { "github.com": { account: "work", enabled: true } } },
         },
       });
-      expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("token-for-work");
+      const picked = yield* credentials.get("github.com");
+      expect(Redacted.value(picked.token)).toBe("token-for-work");
+      expect(picked.account).toBe("work");
+      const hint = GitHubCredentials.credentialAccessHint(picked);
+      expect(hint).toContain("the gh account work for github.com");
+      expect(hint).not.toContain(Redacted.value(picked.token));
 
       yield* settings.update({
         sourceControlHosts: { github: { hosts: { "github.com": { enabled: false } } } },
@@ -147,7 +169,7 @@ describe("GitHubCredentials", () => {
 
       yield* settings.update({ sourceControlHosts: { github: { hosts: {} } } });
       expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("active-token");
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(3);
     }).pipe(Effect.provide(layer));
   });
 
@@ -201,6 +223,21 @@ describe("GitHubCredentials", () => {
     },
   );
 
+  it.effect.each(["active-token", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"])(
+    "hands over the token without a name when gh answers %s for its active login",
+    (answer) => {
+      const { layer } = harness({}, [], {}, {}, answer);
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const credential = yield* credentials.get("github.com");
+        expect(credential.account).toBeUndefined();
+        expect(GitHubCredentials.credentialAccessHint(credential)).toContain(
+          "the active gh account for github.com",
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect(
     "resolves directory-aware CLI identities independently for concurrent repositories",
     () => {
@@ -212,6 +249,7 @@ describe("GitHubCredentials", () => {
           "/repos/personal": "personal",
           "/repos/company/project": "developer",
         },
+        null,
       );
       return Effect.gen(function* () {
         const credentials = yield* GitHubCredentials.GitHubCredentials;
