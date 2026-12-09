@@ -1109,11 +1109,20 @@ export const make = Effect.gen(function* () {
     }) {
       const unavailable = () => new GitHubViewerLoginUnavailableError({ cwd: input.cwd });
       const host = input.host.toLowerCase();
-      // A missing or signed-out credential keeps its own error, so the page can say which.
-      const { token, fingerprint: key } = yield* input.repository === undefined
+      // A pinned credential is never handed on to another, so pick one that reaches the repository.
+      const {
+        token,
+        fingerprint: key,
+        source,
+      } = yield* input.repository === undefined
         ? api.credential(host, { cwd: input.cwd })
         : appAccess.credentialFor(host, input.repository, { cwd: input.cwd });
-      const credential = { host, token, credentialFingerprint: key };
+      const credential = {
+        host,
+        token,
+        credentialFingerprint: key,
+        ...(source === undefined ? {} : { source }),
+      };
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const lock = identityLocks.get(key) ?? { gate: Semaphore.makeUnsafe(1), users: 0 };
@@ -1185,13 +1194,16 @@ export const make = Effect.gen(function* () {
     use,
   ) =>
     captureVerifiedCredential(input).pipe(
-      Effect.flatMap(({ host, token, accountId, viewer, credentialFingerprint }) =>
+      Effect.flatMap(({ host, token, source, accountId, viewer, credentialFingerprint }) =>
         use({ accountId, viewer, credentialFingerprint }).pipe(
           Effect.provideService(SourceControlRateLimit.CredentialScope, credentialFingerprint),
           Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
             host,
             token,
             credentialFingerprint,
+            ...(source === undefined ? {} : { source }),
+            // Verified above, so a not-found under this pin can name the account exactly.
+            account: viewer,
           }),
         ),
       ),
@@ -1915,6 +1927,7 @@ export const make = Effect.gen(function* () {
                 host: input.host,
                 operation: input.operation,
                 githubErrors: GitHubGraphQlClient.describeErrors(error),
+                ...GitHubGraphQlClient.refusedCredential(error),
               })
             : readError(input.cwd, input.operation, error),
       ),
@@ -1947,6 +1960,7 @@ export const make = Effect.gen(function* () {
         return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
           host: input.host,
           operation: "getPullRequestSummary",
+          ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
       return toPullRequestSummary(pullRequest);
@@ -2137,7 +2151,7 @@ export const make = Effect.gen(function* () {
       // read, so a token changed mid-read does not split it; the app keeps the policy's fallback.
       const host = normalizeHost(input.host);
       return api.credential(host).pipe(
-        Effect.flatMap(({ token, fingerprint, source }) =>
+        Effect.flatMap(({ token, fingerprint, source, account }) =>
           source === undefined || source === "app"
             ? listed
             : listed.pipe(
@@ -2146,6 +2160,7 @@ export const make = Effect.gen(function* () {
                   token,
                   credentialFingerprint: fingerprint,
                   source,
+                  ...(account === undefined ? {} : { account }),
                 }),
               ),
         ),
@@ -3121,7 +3136,7 @@ export const make = Effect.gen(function* () {
               }),
               // Sign-in and rate-limit failures fail the call; the rest are this check's.
               Effect.catchTags({
-                GitHubApiNotFoundError: (error) => missingLog(check, jobId, error.message),
+                GitHubApiNotFoundError: (error) => missingLog(check, jobId, error.withinRepository),
                 GitHubApiResponseError: (error) => missingLog(check, jobId, error.message),
               }),
             );
@@ -3151,7 +3166,7 @@ export const make = Effect.gen(function* () {
               Effect.map((job) => ({ check, jobId, runId: job.run_id, detail: null })),
               Effect.catchTags({
                 GitHubApiNotFoundError: (error) =>
-                  Effect.succeed({ check, jobId, runId: null, detail: error.message }),
+                  Effect.succeed({ check, jobId, runId: null, detail: error.withinRepository }),
                 GitHubApiResponseError: (error) =>
                   Effect.succeed({ check, jobId, runId: null, detail: error.message }),
                 SchemaError: () => Effect.succeed({ check, jobId, runId: null, detail: NOT_A_JOB }),
@@ -3178,7 +3193,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.as<string | null>(null),
             Effect.catchTags({
-              GitHubApiNotFoundError: (error) => Effect.succeed(error.message),
+              GitHubApiNotFoundError: (error) => Effect.succeed(error.withinRepository),
               GitHubApiResponseError: (error) => Effect.succeed(error.message),
             }),
           );
