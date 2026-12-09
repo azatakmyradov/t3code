@@ -95,8 +95,10 @@ describe("fork release server archives", () => {
     assert.equal(manifest.trim().split("\n").length, Object.keys(archives).length);
   });
 
-  linuxIt("rejects a release with only the Mac archive", () => {
-    assert.throws(() => writeChecksums({ [macArchive]: "mac runtime" }));
+  linuxIt("rejects a release without the Linux archive", () => {
+    assert.throws(() =>
+      writeChecksums({ [macArchive]: "mac runtime", [windowsArchive]: "windows runtime" }),
+    );
   });
 
   linuxIt(
