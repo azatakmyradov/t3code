@@ -390,8 +390,7 @@ jobs:
           pattern: cli-*
           merge-multiple: true
           path: release-assets
-      # Windows ships x64 only, so its arch-suffixed manifest is already the whole feed.
-      - name: Restore Windows update metadata
+      - name: Use the x64 manifest as the Windows update feed
         run: mv release-assets/latest-win-x64.yml release-assets/latest.yml
       - name: Merge architecture metadata
         if: ${{ inputs.all_platforms }}
@@ -408,7 +407,6 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           cd release-assets
-          # The default runtimes are mandatory, even when optional desktop jobs skip.
           test -s "t3-$RELEASE_VERSION-darwin-arm64.tar.gz"
           test -s "t3-$RELEASE_VERSION-linux-x64.tar.gz"
           test -s "t3-$RELEASE_VERSION-win32-x64.zip"
