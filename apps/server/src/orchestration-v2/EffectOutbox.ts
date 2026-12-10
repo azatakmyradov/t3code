@@ -45,8 +45,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-session.detach"),
     providerSessionId: ProviderSessionId,
     detail: Schema.optional(Schema.String),
-    reason: Schema.optional(Schema.Literal("workspace_changed")),
-    /** Set on terminal detaches (thread archive/delete): revoke the thread's MCP credentials. */
     revokeMcpCredential: Schema.optional(Schema.Boolean),
     handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
     handoffRunId: Schema.optional(RunId),

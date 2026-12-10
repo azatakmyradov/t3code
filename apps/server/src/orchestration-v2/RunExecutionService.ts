@@ -29,7 +29,6 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -60,7 +59,6 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
-import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
@@ -757,9 +755,6 @@ export const layer: Layer.Layer<
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
-        readonly interruptionMessage?: string;
-        /** Tool calls cut off by a planned detach cannot deliver another update. */
-        readonly orphanedTurnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
@@ -859,24 +854,6 @@ export const layer: Layer.Layer<
                 allocateEventId,
               })
             : [];
-        const orphanedTurnItemEvents: Array<OrchestrationV2DomainEvent> = [];
-        for (const item of input.orphanedTurnItems ?? []) {
-          orphanedTurnItemEvents.push({
-            id: yield* allocateEventId(),
-            type: "turn-item.updated",
-            threadId: item.threadId,
-            runId: input.run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: input.run.providerInstanceId,
-            occurredAt: completedAt,
-            payload: stripUnservedToolOutputImageBytes({
-              ...item,
-              status: "cancelled",
-              completedAt,
-              updatedAt: completedAt,
-            }),
-          });
-        }
         // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
         const persistedStatus = input.terminal.status;
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
@@ -926,7 +903,6 @@ export const layer: Layer.Layer<
               : [],
           events: [
             ...cascadedSubagentEvents,
-            ...orphanedTurnItemEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -974,9 +950,6 @@ export const layer: Layer.Layer<
                       providerThread: input.providerThread,
                       reason,
                       completedAt,
-                      ...(input.interruptionMessage === undefined
-                        ? {}
-                        : { message: input.interruptionMessage }),
                     }),
                   },
                 ]
@@ -1283,11 +1256,9 @@ export const layer: Layer.Layer<
           providerThreadId: input.providerThread.id,
         };
         const eventSubscription =
-          input.session.subscribeEventsForThread !== undefined
-            ? yield* input.session.subscribeEventsForThread(input.run.threadId)
-            : input.session.subscribeEvents === undefined
-              ? { events: input.session.events, close: Effect.void }
-              : yield* input.session.subscribeEvents;
+          input.session.subscribeEvents === undefined
+            ? { events: input.session.events, close: Effect.void }
+            : yield* input.session.subscribeEvents;
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
         ).pipe(
@@ -1319,14 +1290,13 @@ export const layer: Layer.Layer<
         );
         const rootTerminalSeen = yield* Ref.make(false);
         const rootRunFinalized = yield* Ref.make(false);
-        const workspaceDetached = yield* Deferred.make<void>();
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
         const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
         const activeChildSubagents = yield* Ref.make<ReadonlyMap<NodeId, ThreadId>>(new Map());
         const activeBackgroundTurnItems = yield* Ref.make<
-          ReadonlyMap<OrchestrationV2TurnItem["id"], OrchestrationV2TurnItem | undefined>
-        >(new Map(Array.from(inheritedBackgroundTurnItemsById.keys(), (id) => [id, undefined])));
+          ReadonlySet<OrchestrationV2TurnItem["id"]>
+        >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
         const openRootToolCalls = new Set<TurnItemId>();
@@ -1354,20 +1324,6 @@ export const layer: Layer.Layer<
           }
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
-          const detached = yield* Deferred.isDone(workspaceDetached);
-          const detachedFields = detached
-            ? {
-                interruptionMessage: "Run interrupted because the workspace changed",
-                orphanedTurnItems: Array.from(
-                  (yield* Ref.get(activeBackgroundTurnItems)).values(),
-                ).filter(
-                  (item): item is OrchestrationV2TurnItem =>
-                    item !== undefined &&
-                    item.runId === input.run.id &&
-                    (item.type === "command_execution" || item.type === "dynamic_tool"),
-                ),
-              }
-            : {};
           const writeTerminal = Effect.fnUntraced(
             function* (settledTerminal: ProviderTerminalEvent) {
               const restoredHandoffs =
@@ -1406,7 +1362,6 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
-                ...detachedFields,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
               });
@@ -1650,11 +1605,11 @@ export const layer: Layer.Layer<
               (belongsToRootRun || belongsToOwnedChildThread || belongsToInheritedBackgroundItem)
             ) {
               yield* Ref.update(activeBackgroundTurnItems, (current) => {
-                const next = new Map(current);
+                const next = new Set(current);
                 if (isSettledTurnItemStatus(event.turnItem.status)) {
                   next.delete(event.turnItem.id);
                 } else {
-                  next.set(event.turnItem.id, event.turnItem);
+                  next.add(event.turnItem.id);
                 }
                 return next;
               });
@@ -1847,7 +1802,7 @@ export const layer: Layer.Layer<
             }
             yield* Ref.update(
               activeBackgroundTurnItems,
-              (current) => new Map([...current].filter(([id]) => !detached.itemIds.has(id))),
+              (current) => new Set([...current].filter((id) => !detached.itemIds.has(id))),
             );
           }
           return { event, accepted };
@@ -2057,13 +2012,6 @@ export const layer: Layer.Layer<
             }
           }
           if (
-            event.type === "provider_turn.updated" &&
-            (event.providerTurn.runAttemptId === input.attempt.id ||
-              event.providerTurn.id === (yield* Ref.get(eventRouting)).rootProviderTurnId)
-          ) {
-            yield* Ref.set(latestRootProviderTurn, event.providerTurn);
-          }
-          if (
             event.type === "turn_item.updated" &&
             event.turnItem.providerTurnId === (yield* Ref.get(eventRouting)).rootProviderTurnId
           ) {
@@ -2089,67 +2037,6 @@ export const layer: Layer.Layer<
         const providerEventFiber = yield* eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
-              Stream.catchTag("ProviderAdapterSessionDetached", (detached) =>
-                detached.providerSessionId !== input.providerSessionId ||
-                detached.threadId !== input.run.threadId
-                  ? Stream.fail(detached)
-                  : Stream.unwrap(
-                      Effect.gen(function* () {
-                        if (yield* Ref.get(rootRunFinalized)) return Stream.empty;
-                        yield* Deferred.succeed(workspaceDetached, undefined);
-                        const routing = yield* Ref.get(eventRouting);
-                        const providerTurn = yield* Ref.get(latestRootProviderTurn);
-                        const completedAt = yield* DateTime.now;
-                        const terminal = {
-                          type: "turn.terminal",
-                          driver: input.providerThread.driver,
-                          providerThreadId: input.providerThread.id,
-                          providerTurnId:
-                            routing.rootProviderTurnId ??
-                            input.attempt.providerTurnId ??
-                            idAllocator.derive.providerTurn({
-                              driver: input.providerThread.driver,
-                              nativeTurnId: `detached:${input.attempt.id}`,
-                            }),
-                          runOrdinal: input.run.ordinal,
-                          status: "interrupted",
-                          failure: null,
-                          threadDisposition: "reusable",
-                        } satisfies ProviderTerminalEvent;
-                        // Before the provider's first turn event, the planned
-                        // detach supplies this run's root identity for routing.
-                        yield* Ref.update(eventRouting, (state) =>
-                          state.rootProviderTurnId === null
-                            ? {
-                                ...state,
-                                rootProviderTurnId: terminal.providerTurnId,
-                                ownedProviderTurns: new Map(state.ownedProviderTurns).set(
-                                  terminal.providerTurnId,
-                                  input.providerThread.id,
-                                ),
-                              }
-                            : state,
-                        );
-                        return Stream.fromIterable<ProviderAdapter.ProviderAdapterV2Event>([
-                          ...(providerTurn?.status === "running" ||
-                          providerTurn?.status === "pending"
-                            ? [
-                                {
-                                  type: "provider_turn.updated" as const,
-                                  driver: input.providerThread.driver,
-                                  providerTurn: {
-                                    ...providerTurn,
-                                    status: "interrupted" as const,
-                                    completedAt,
-                                  },
-                                },
-                              ]
-                            : []),
-                          terminal,
-                        ]);
-                      }),
-                    ),
-              ),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2392,7 +2279,6 @@ export const layer: Layer.Layer<
                   );
                 }),
             ),
-            Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
             Effect.forkDetach,
@@ -2498,16 +2384,7 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
-        // A workspace detach can arrive before the provider accepts its first
-        // turn. Cancel that pending start so it cannot re-attach the old cwd.
-        yield* Effect.raceFirst(
-          Effect.gen(function* () {
-            if (yield* Deferred.isDone(workspaceDetached)) return;
-            yield* shouldStart;
-            yield* startTurn;
-          }),
-          Deferred.await(workspaceDetached),
-        ).pipe(
+        yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
@@ -2516,57 +2393,53 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.andThen(
-            Effect.gen(function* () {
-              if (yield* Deferred.isDone(workspaceDetached)) {
-                yield* Fiber.join(providerEventFiber);
-              }
-            }),
-          ),
           Effect.catchCause((cause) =>
-            Effect.gen(function* () {
-              if (yield* Deferred.isDone(workspaceDetached)) {
-                return yield* Fiber.join(providerEventFiber);
-              }
-              yield* Effect.logError("orchestration V2 provider turn start failed", {
-                runId: input.run.id,
-                cause,
-              });
-              yield* Fiber.interrupt(providerEventFiber);
-              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
-              yield* writeFinalRunEvents({
-                run: input.run,
-                rootNode: input.rootNode,
-                checkpointScope: input.checkpointScope,
-                providerThread: yield* Ref.get(latestProviderThread),
-                attempt: input.attempt,
-                // Guard in the write transaction: a concurrent terminal or
-                // replacement must not be overwritten by a late start failure.
-                writeIfRunCurrent: {
-                  activeAttemptId: input.attempt.id,
-                  expectedStatus: "running",
-                },
-                openRunOwnedSubagents: yield* Ref.get(openRunOwnedSubagents),
-                terminal: makeFailedTerminalEvent(
-                  makeProviderFailure({
-                    cause: Cause.squash(cause),
-                    class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+            Effect.logError("orchestration V2 provider turn start failed", {
+              runId: input.run.id,
+              cause,
+            }).pipe(
+              Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              Effect.andThen(Ref.get(latestProviderThread)),
+              Effect.flatMap((providerThread) =>
+                Ref.get(latestTurnItemOrdinal).pipe(
+                  Effect.flatMap((latestItemOrdinal) =>
+                    Ref.get(openRunOwnedSubagents).pipe(
+                      Effect.flatMap((openSubagents) =>
+                        writeFinalRunEvents({
+                          run: input.run,
+                          rootNode: input.rootNode,
+                          checkpointScope: input.checkpointScope,
+                          providerThread,
+                          attempt: input.attempt,
+                          writeIfRunCurrent: {
+                            activeAttemptId: input.attempt.id,
+                            expectedStatus: "running",
+                          },
+                          openRunOwnedSubagents: openSubagents,
+                          terminal: makeFailedTerminalEvent(
+                            makeProviderFailure({
+                              cause: Cause.squash(cause),
+                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                            }),
+                            latestItemOrdinal + 1,
+                          ),
+                          failureItemPersisted: false,
+                          refreshAfterTurn,
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Effect.mapError(
+                (writeCause) =>
+                  new RunExecutionStartError({
+                    commandId: input.commandId,
+                    runId: input.run.id,
+                    cause: { start: cause, write: writeCause },
                   }),
-                  latestItemOrdinal + 1,
-                ),
-                failureItemPersisted: false,
-                refreshAfterTurn,
-              }).pipe(
-                Effect.mapError(
-                  (writeCause) =>
-                    new RunExecutionStartError({
-                      commandId: input.commandId,
-                      runId: input.run.id,
-                      cause: { start: cause, write: writeCause },
-                    }),
-                ),
-              );
-            }),
+              ),
+            ),
           ),
         );
       }),
