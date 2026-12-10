@@ -92,18 +92,6 @@ export {
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
-const settingsJsonRecord = fromJsonStringPretty(Schema.Record(Schema.String, Schema.Unknown));
-const decodeSettingsJsonRecord = Schema.decodeEffect(settingsJsonRecord);
-const encodeSettingsJsonRecord = Schema.encodeEffect(settingsJsonRecord);
-
-const decodeLegacySourceControlSettingsExit = Schema.decodeUnknownExit(
-  fromLenientJson(
-    Schema.Struct({
-      bitbucket: Schema.optionalKey(Schema.Unknown),
-      github: Schema.optionalKey(Schema.Unknown),
-    }),
-  ),
-);
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -1010,7 +998,7 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings, options: { removeLegacySourceControl?: boolean } = {}) {
+    function* (settings: ServerSettings) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
@@ -1020,23 +1008,9 @@ const make = Effect.gen(function* () {
             ),
       );
 
-      let contents = sparseSettingsJson;
-      if (!options.removeLegacySourceControl && (yield* readConfigExists)) {
-        const legacy = decodeLegacySourceControlSettingsExit(yield* readRawConfig);
-        if (
-          Exit.isSuccess(legacy) &&
-          (legacy.value.bitbucket !== undefined || legacy.value.github !== undefined)
-        ) {
-          contents = yield* encodeSettingsJsonRecord({
-            ...(yield* decodeSettingsJsonRecord(sparseSettingsJson)),
-            ...legacy.value,
-          });
-        }
-      }
-
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
-        contents: `${contents}\n`,
+        contents: `${sparseSettingsJson}\n`,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),
@@ -1222,9 +1196,7 @@ const make = Effect.gen(function* () {
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated, {
-        removeLegacySourceControl: hasLegacySourceControl,
-      });
+      yield* writeSettingsAtomically(migrated);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
