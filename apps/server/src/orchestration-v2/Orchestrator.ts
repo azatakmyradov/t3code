@@ -900,15 +900,14 @@ function askedForLinkedMachine(
 function metadataUpdateContinuation(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>,
 ): Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> | undefined {
-  const continuation = command.continuation;
-  return continuation === undefined
+  return command.continuation === undefined
     ? undefined
     : {
         type: "message.dispatch",
         commandId: command.commandId,
         threadId: command.threadId,
-        messageId: continuation.messageId,
-        text: continuation.text,
+        messageId: command.continuation.messageId,
+        text: command.continuation.text,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
@@ -4880,19 +4879,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "thread.metadata.update" &&
-      command.continuation !== undefined &&
-      (command.worktreePath == null ||
-        command.worktreePath === thread.worktreePath ||
-        thread.archivedAt !== null)
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "A worktree continuation requires an active thread and a changed worktree binding.",
-      });
-    }
-    if (
-      command.type === "thread.metadata.update" &&
       command.expectedBranch !== undefined &&
       command.expectedBranch !== thread.branch
     ) {
@@ -6389,9 +6375,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             ? "Tools changed."
                             : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
-                ...(command.type === "thread.metadata.update"
-                  ? { reason: "workspace_changed" as const }
-                  : {}),
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },
             } satisfies PendingOrchestrationEffectV2;
@@ -8843,8 +8826,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerThreadId: queuedProviderThread.id,
                   cwd:
                     resolvedRuntimePolicy.cwd ??
-                    projection.thread.worktreePath ??
                     selectedProviderSession?.cwd ??
+                    projection.thread.worktreePath ??
                     process.cwd(),
                   createdAt: now,
                 }),

@@ -511,17 +511,6 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
   }
 }
 
-/** The app deliberately closed an exclusive session to move its thread's workspace. */
-export class ProviderAdapterSessionDetached extends Schema.TaggedError<ProviderAdapterSessionDetached>()(
-  "ProviderAdapterSessionDetached",
-  {
-    driver: ProviderDriverKind,
-    providerSessionId: ProviderSessionId,
-    threadId: ThreadId,
-    reason: Schema.Literal("workspace_changed"),
-  },
-) {}
-
 // Only fixed reasons reach failure messages; detail can contain private configuration.
 const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
@@ -572,7 +561,6 @@ export const ProviderAdapterV2Error = Schema.Union([
   ProviderAdapterInterruptTimeoutError,
   ProviderAdapterRuntimeRequestResponseError,
   ProviderAdapterEventStreamError,
-  ProviderAdapterSessionDetached,
   ProviderAdapterProtocolError,
   ProviderAdapterSessionStoppedError,
 ]);
@@ -808,19 +796,6 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
-  /**
-   * Manager-owned subscription associated with one app thread. A planned
-   * workspace detach ends only its subscribers, including before a provider
-   * turn exists, while sibling threads keep receiving process events.
-   */
-  readonly subscribeEventsForThread?: (
-    threadId: ThreadId,
-  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
-  /**
-   * Adapters whose native runtime can hold pending work outside an active
-   * turn (for example Claude background tasks and their wake turns) report it
-   * here so the session manager defers idle release while it is pending.
-   */
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (

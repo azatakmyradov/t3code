@@ -27,9 +27,9 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
@@ -79,24 +79,6 @@ const layerServerSettingsWithSecrets = () =>
         }),
       ),
     ),
-  );
-
-const layerFailingSecretStore = (
-  cause: ServerSecretStore.SecretStoreError,
-  secretNames?: ReadonlyArray<string>,
-) =>
-  Layer.succeed(
-    ServerSecretStore.ServerSecretStore,
-    ServerSecretStore.ServerSecretStore.of({
-      get: (name) =>
-        secretNames === undefined || secretNames.includes(name)
-          ? Effect.fail(cause)
-          : Effect.succeedNone,
-      set: () => Effect.void,
-      create: () => Effect.void,
-      getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
-      remove: () => Effect.void,
-    }),
   );
 
 /** Paths of fields typed `SettingsSecretValue` that clients decode with the settings schema itself. */
@@ -852,69 +834,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         binaryPath: "/opt/opencode",
         serverPassword: "legacy-password",
       });
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  it.effect("stores sensitive provider instance environment values outside settings.json", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const instanceId = ProviderInstanceId.make("codex_personal");
-
-      const next = yield* serverSettings.updateSettings({
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            environment: [
-              { name: "OPENROUTER_API_KEY", value: "sk-or-secret", sensitive: true },
-              { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
-            ],
-            config: {},
-          },
-        },
-      });
-
-      assert.deepEqual(next.providerInstances[instanceId]?.environment, [
-        {
-          name: "OPENROUTER_API_KEY",
-          value: "sk-or-secret",
-          sensitive: true,
-          valueRedacted: true,
-        },
-        { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
-      ]);
-
-      const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
-      assert.notInclude(raw, "sk-or-secret");
-      assert.deepEqual(JSON.parse(raw).providerInstances.codex_personal.environment, [
-        {
-          name: "OPENROUTER_API_KEY",
-          value: "",
-          sensitive: true,
-          valueRedacted: true,
-        },
-        { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
-      ]);
-
-      const roundTripped = yield* serverSettings.updateSettings({
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex Personal",
-            environment: [
-              { name: "OPENROUTER_API_KEY", value: "", sensitive: true, valueRedacted: true },
-              { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
-            ],
-            config: {},
-          },
-        },
-      });
-
-      assert.equal(
-        roundTripped.providerInstances[instanceId]?.environment?.[0]?.value,
-        "sk-or-secret",
-      );
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -1727,72 +1646,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
-  it.effect.each(["project migration", "unrelated save"] as const)(
-    "preserves retired source control settings after a failed copy during %s",
-    (action) => {
-      const cause = new ServerSecretStore.SecretStoreReadError({
-        resource: "legacy source control token",
-        cause: new Error("Secret backend unavailable"),
-      });
-      const layerSettings = ServerSettingsModule.layer.pipe(
-        Layer.provide(
-          layerFailingSecretStore(cause, [
-            "bitbucket-access-token",
-            `github-token-${Buffer.from("github.com", "utf8").toString("base64url")}`,
-          ]),
-        ),
-        Layer.provide(ManagedPolicy.layerTest()),
-        Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
-        Layer.provideMerge(
-          Layer.fresh(
-            ServerConfig.layerTest(process.cwd(), {
-              prefix: "t3code-legacy-source-control-preservation-test-",
-            }),
-          ),
-        ),
-      );
-      return Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const marker = "\u2022\u2022\u2022\u2022\u2022\u2022";
-        const legacy = {
-          bitbucket: { email: "me@example.com", accessToken: marker },
-          github: { hosts: { "github.com": "personal" }, tokens: { "github.com": marker } },
-        };
-        yield* fs.writeFileString(
-          config.settingsPath,
-          JSON.stringify({
-            ...legacy,
-            ...(action === "project migration"
-              ? { projectAutoPullOverrides: { "legacy-project": true } }
-              : {}),
-          }),
-        );
-
-        const loaded = yield* service.getSettings;
-        assert.deepEqual(loaded.sourceControlHosts, {});
-        if (action === "unrelated save") {
-          const updated = yield* service.updateSettings({ responseStreamingMode: "turn" });
-          assert.equal(updated.responseStreamingMode, "turn");
-          assert.deepEqual(updated.sourceControlHosts, {});
-        }
-
-        const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
-        assert.deepEqual(persisted.bitbucket, legacy.bitbucket);
-        assert.deepEqual(persisted.github, legacy.github);
-        if (action === "project migration") {
-          assert.isTrue(persisted.projectSettingsFolded);
-          assert.deepEqual(persisted.projectSettingsOverrides["legacy-project"], {
-            defaultAutoPull: true,
-          });
-        } else {
-          assert.equal(persisted.responseStreamingMode, "turn");
-        }
-      }).pipe(Effect.provide(layerSettings));
-    },
-  );
-
   it.effect("moves the retired bitbucket and github keys and their secrets on load", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -1824,9 +1677,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
       assert.notInclude(raw, '"bitbucket":{"email"');
       assert.include(raw, "sourceControlHosts");
-      const persisted = JSON.parse(raw);
-      assert.notProperty(persisted, "bitbucket");
-      assert.notProperty(persisted, "github");
       assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );

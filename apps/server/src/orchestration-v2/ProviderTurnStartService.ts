@@ -872,31 +872,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      // Restart continuations and queued effects can outlive the removed bot workers.
-      // Keep their transcripts, but never resume them without the original authority checks.
-      if (projection.retiredBot) {
-        yield* settleRunBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: "retired-bot",
-          status: "failed",
-          now: yield* DateTime.now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item: {
-            type: "error",
-            title: "Bots are no longer supported",
-            failure: makeProviderFailure({
-              class: "permission_error",
-              message:
-                "This conversation belongs to a retired bot. Start a new thread to continue working.",
-            }),
-          },
-        });
-        return;
-      }
       if (
         carriedSideChatHandoffs.length > 0 &&
         run.freshContext === true &&

@@ -59,7 +59,6 @@ import {
   OrchestratorThreadMovedError,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
-import { isRetiredBotThread } from "../persistence/retiredBotThreads.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -480,26 +479,6 @@ const decodeRow = Effect.fnUntraced(
     ),
 );
 
-// The Bots tables remain for data compatibility. Their schedules must not resume
-// without the removed runtime's instructions and permission checks, including
-// schedules bound to a delegated descendant rather than the bot's main thread.
-const isLegacyBotTask = Effect.fn("ScheduledTaskService.isLegacyBotTask")(function* (
-  task: Pick<ScheduledTask, "id" | "threadId">,
-) {
-  if (task.id.startsWith("bot:check-in:") || task.id.startsWith("scheduled-task:bot:schedule:")) {
-    return true;
-  }
-  if (task.threadId === null) return false;
-  return yield* isRetiredBotThread(task.threadId).pipe(
-    Effect.mapError((cause) =>
-      taskError("Could not check legacy bot schedule ownership.", { taskId: task.id, cause }),
-    ),
-  );
-});
-
-const LEGACY_BOT_TASK_ERROR = "This schedule belongs to the removed Bots feature and cannot run.";
-
-/** Select poll candidates before decoding their schedules or other JSON payloads. */
 export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(function* (
   now: DateTime.DateTime,
 ) {
@@ -515,7 +494,6 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
     const decoded = yield* Effect.result(decodeRow(row));
     if (Result.isSuccess(decoded)) {
       const task = decoded.success;
-      if (yield* isLegacyBotTask(task)) continue;
       // next_run_at is freeform; skip unparseable values before they defect the poll.
       if (task.nextRunAt === null || Option.isSome(DateTime.make(task.nextRunAt))) {
         tasks.push(task);
@@ -573,10 +551,6 @@ export const layer = Layer.effect(
       webhookPolicyBlock !== undefined && task.schedule.type === "webhook"
         ? { ...task, blockedByPolicy: webhookPolicyBlock }
         : task;
-    const legacyBotTask = (task: Pick<ScheduledTask, "id" | "threadId">) =>
-      isLegacyBotTask(task).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    // Webhook deliveries for one task dispatch in arrival order rather than
-    // being dropped while an earlier delivery is still dispatching.
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
@@ -911,7 +885,6 @@ export const layer = Layer.effect(
         message: string,
         pendingDeliveryId?: string,
       ) {
-        if (yield* legacyBotTask(task)) return;
         const now = yield* localNow;
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
@@ -1207,16 +1180,6 @@ export const layer = Layer.effect(
                     ? "The task was paused before this delivery ran."
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
-        }
-
-        if (yield* legacyBotTask(active)) {
-          if (webhook !== undefined) {
-            return yield* new WebhookDeliverySkipped({ reason: LEGACY_BOT_TASK_ERROR });
-          }
-          if (trigger !== "scheduled") {
-            return yield* taskError(LEGACY_BOT_TASK_ERROR, { taskId: active.id });
-          }
-          return { task: active, threadId: null };
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -1541,7 +1504,6 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
-              if (yield* legacyBotTask(decoded.success)) return;
               const task = decoded.success;
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
               const startedAt =
@@ -2551,9 +2513,8 @@ export const layer = Layer.effect(
             yield* observe("rate_limited");
             return yield* releaseClaim({ _tag: "rate_limited", outcome: "rate_limited" } as const);
           }
-          const retiredBot = yield* legacyBotTask(task);
-          if (!task.enabled || retiredBot) {
-            yield* log("disabled", retiredBot ? { error: LEGACY_BOT_TASK_ERROR } : {});
+          if (!task.enabled) {
+            yield* log("disabled");
             yield* observe("disabled");
             return { _tag: "disabled" as const };
           }

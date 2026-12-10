@@ -407,8 +407,6 @@ const make = Effect.gen(function* () {
           ),
         );
 
-        // Binding and continuation events share the detach effect's commit, so
-        // even an immediately executing detach sees the durable queued message.
         const bound = yield* recheckAndBind;
         const continuation: WorktreeMcpContinuationStatus =
           input.continuationPrompt === undefined

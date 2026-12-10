@@ -526,7 +526,6 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
-  readonly retiredBot?: true;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1375,7 +1374,6 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
-      ...(input.retiredBot ? { retiredBot: true as const } : {}),
       routableSubagents: (projection.subagents ?? [])
         .filter(
           (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
@@ -1571,22 +1569,6 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
-
-effectIt.effect("does not reopen a retained bot conversation or resume its queued work", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({ text: "Continue", retiredBot: true });
-
-    yield* harness.startWithRetry;
-
-    expect(harness.open).not.toHaveBeenCalled();
-    expect(harness.startRootRun).not.toHaveBeenCalled();
-    expect(harness.tryHandlePromptCommand).not.toHaveBeenCalled();
-    expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
-    expect(harness.projection().turnItems).toMatchObject([
-      { type: "error", title: "Bots are no longer supported", status: "failed" },
-    ]);
-  }),
-);
 
 function layerStartEffectWorker(
   harness: ReturnType<typeof makeLocalCommandHarness>,
