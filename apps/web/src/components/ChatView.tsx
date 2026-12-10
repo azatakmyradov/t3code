@@ -409,9 +409,10 @@ import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
+  keptProviderTurns,
+  latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
-import { selectActiveProviderThreadUsage } from "../lib/providerTurnUsage";
 import {
   MOBILE_COMPOSER_VIEW_TRANSITION_NAME,
   MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME,
@@ -455,11 +456,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
-import {
-  threadRuntimeIsActive,
-  type ThreadStructure,
-  type ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/shell";
+import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -491,7 +488,6 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
-const EMPTY_CONTEXT_WINDOW_ENTRIES: ReadonlyArray<ThreadStructureVisibleTurnItem> = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
@@ -706,25 +702,16 @@ export default function ChatView(props: ChatViewProps) {
     [syncingPrimaryThread],
   );
   const threadDetailLoading = threadSyncPhase === "loading";
-  const activeProviderThreadId = serverProjection?.thread.activeProviderThreadId ?? null;
-  const projectionProviderThreads = serverProjection?.providerThreads;
-  const projectionProviderTurns = serverProjection?.providerTurns;
-  const projectionAttempts = serverProjection?.attempts;
-  const projectionRuns = serverProjection?.runs;
-  const providerUsageProjection =
-    projectionProviderThreads && projectionProviderTurns && projectionAttempts && projectionRuns
-      ? {
-          thread: { activeProviderThreadId },
-          providerThreads: projectionProviderThreads,
-          providerTurns: projectionProviderTurns,
-          attempts: projectionAttempts,
-          runs: projectionRuns,
-        }
-      : null;
-  const activeThreadUsageSelection = selectActiveProviderThreadUsage(providerUsageProjection);
-  const activeUsageProviderThread =
-    projectionProviderThreads?.find((thread) => thread.id === activeProviderThreadId) ?? null;
+  // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
+  const activeProviderThread = serverProjection?.providerThreads.find(
+    (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
+  );
+  const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
+    serverProjection ? keptProviderTurns(serverProjection) : [],
+    serverProjection,
+    activeProviderThread,
+  );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
@@ -1520,7 +1507,6 @@ export default function ChatView(props: ChatViewProps) {
       console.warn("Failed to link the checked-out pull request to its thread.", error);
     });
   });
-
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
     usePullRequestDraftThread({
       routeKind,
@@ -1825,24 +1811,10 @@ export default function ChatView(props: ChatViewProps) {
     isCompacting,
     runlessWorkStartedAt,
   });
-  const contextWindowLiveUsage = activeThreadUsageSelection.allowFallback
-    ? activeThreadUsageSelection.usage
-    : null;
-  const contextWindowProviderThread = activeThreadUsageSelection.allowFallback
-    ? activeUsageProviderThread
-    : null;
-  const contextWindowEntries =
-    !activeThreadUsageSelection.allowFallback ||
-    contextWindowLiveUsage !== null ||
-    contextWindowProviderThread?.contextUsage != null
-      ? EMPTY_CONTEXT_WINDOW_ENTRIES
-      : (serverVisibleTurnItems ?? EMPTY_CONTEXT_WINDOW_ENTRIES).filter(
-          ({ item }) => item.providerThreadId === activeProviderThreadId,
-        );
   const activeContextWindow = deriveLatestContextWindowSnapshot(
-    contextWindowEntries,
-    contextWindowLiveUsage,
-    contextWindowProviderThread,
+    serverVisibleTurnItems ?? [],
+    activeThreadLiveTokenUsage,
+    activeProviderThread,
   );
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
@@ -3022,8 +2994,7 @@ export default function ChatView(props: ChatViewProps) {
       provider: selectedProvider,
       usedTokens: activeContextWindow.usedTokens,
       updatedAt: activeContextWindow.updatedAt,
-      // Only the live report carries a TTL, and only when it is the window's source.
-      promptCacheTtlMs: activeThreadUsageSelection.usage?.promptCacheTtlMs,
+      promptCacheTtlMs: activeThreadLiveTokenUsage?.promptCacheTtlMs,
       now: `${nowMinute}:00.000Z`,
     })
       ? activeContextWindow.usedTokens

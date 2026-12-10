@@ -43,7 +43,7 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
 };
 
 /** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
-function keptProviderTurns(
+export function keptProviderTurns(
   projection: Pick<ThreadStructure, "providerTurns" | "runs" | "attempts">,
 ): ThreadStructure["providerTurns"] {
   const rolledBackRuns = new Set(
