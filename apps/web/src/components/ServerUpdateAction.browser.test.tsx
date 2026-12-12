@@ -48,13 +48,7 @@ vi.mock(import("./ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
 
-import {
-  readConfirmDialogState,
-  completeConfirmDialogClose,
-  subscribeConfirmDialogHost,
-  resetConfirmDialogForTests,
-  respondToConfirmDialog,
-} from "~/confirmDialog";
+import { confirmDialogsFor, resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ServerUpdateAction,
@@ -84,6 +78,16 @@ const currentSession = {
 
 const success = (method: "boot-service" | "desktop-app" = "boot-service", version = "0.0.31") =>
   AsyncResult.success({ targetVersion: version, method });
+
+function respondToConfirmDialog(confirmed: boolean) {
+  const dialogs = confirmDialogsFor(window);
+  dialogs.respond(dialogs.read(), confirmed);
+}
+
+function completeConfirmDialogClose() {
+  const dialogs = confirmDialogsFor(window);
+  dialogs.completeClose(dialogs.read());
+}
 
 function setSession(session: SessionResult) {
   appAtomRegistry.set(testState.sessionAtom as Atom.Writable<SessionResult>, session);
@@ -348,7 +352,7 @@ describe("ServerUpdateAction", () => {
 
   it("updates remote desktop apps through the shared update flow after confirmation", async () => {
     using _state = setup();
-    subscribeConfirmDialogHost(() => {});
+    confirmDialogsFor(window).subscribe(() => {});
     testState.updateServer.mockResolvedValue(success("desktop-app", "0.0.34"));
 
     await using screen = await renderAction({
@@ -356,7 +360,7 @@ describe("ServerUpdateAction", () => {
       desktopAppUpdate: true,
     });
     await click(screen, "Update");
-    expect(readConfirmDialogState()).toEqual(
+    expect(confirmDialogsFor(window).read()).toEqual(
       expect.objectContaining({
         status: "confirming",
         message: expect.stringContaining("Test server"),
@@ -461,14 +465,14 @@ describe("ServerUpdatesAction", () => {
 
   it("asks once for desktop machines and cancels the entire batch", async () => {
     using _state = setup();
-    subscribeConfirmDialogHost(() => {});
+    confirmDialogsFor(window).subscribe(() => {});
     await using screen = await mount(
       targets.map((target, index) =>
         index < 2 ? { ...target, selfUpdate: "desktop-managed", desktopAppUpdate: true } : target,
       ),
     );
     await click(screen, "Update all");
-    expect(readConfirmDialogState()).toEqual(
+    expect(confirmDialogsFor(window).read()).toEqual(
       expect.objectContaining({
         status: "confirming",
         message: expect.stringContaining("Laptop, Office"),
@@ -549,7 +553,7 @@ describe("server updates from the environment selector", () => {
 
   it("confirms a locked chip update and honors cancellation before updating", async () => {
     using _state = setup();
-    subscribeConfirmDialogHost(() => {});
+    confirmDialogsFor(window).subscribe(() => {});
     testState.updateServer.mockResolvedValue(success("desktop-app"));
     await using _screen = await renderUpdate(
       <BranchToolbarEnvironmentSelector
@@ -561,7 +565,7 @@ describe("server updates from the environment selector", () => {
     );
     const chip = page.getByRole("button", { name: /Build box|Update/ });
     await userEvent.click(chip);
-    expect(readConfirmDialogState()).toMatchObject({
+    expect(confirmDialogsFor(window).read()).toMatchObject({
       status: "confirming",
       message: expect.stringContaining("Build box"),
     });
@@ -617,7 +621,7 @@ describe("server updates from the environment selector", () => {
 
   it("explains an unsupported desktop update in the picker without offering a runnable action", async () => {
     using _state = setup();
-    subscribeConfirmDialogHost(() => {});
+    confirmDialogsFor(window).subscribe(() => {});
     await using _screen = await renderUpdate(
       <BranchToolbarEnvironmentSelector
         environmentId={localId}
@@ -632,7 +636,7 @@ describe("server updates from the environment selector", () => {
     await expect.element(instruction).toBeVisible();
     await expect.element(instruction).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(instruction, { force: true });
-    expect(readConfirmDialogState().status).toBe("idle");
+    expect(confirmDialogsFor(window).read().status).toBe("idle");
     expect(testState.updateServer).not.toHaveBeenCalled();
     expect(testState.clipboard).not.toHaveBeenCalled();
   });

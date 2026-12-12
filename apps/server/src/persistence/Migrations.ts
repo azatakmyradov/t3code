@@ -145,6 +145,8 @@ import Migration0131 from "./Migrations/131_CleanMessageSearchIndex.ts";
 import Migration0132 from "./Migrations/132_WorkflowRunResultPreviews.ts";
 import Migration0133 from "./Migrations/133_DropCommandReceiptSequenceIndex.ts";
 import Migration0134 from "./Migrations/134_StripStoredToolOutputImageBytes.ts";
+import Migration0135 from "./Migrations/135_RefreshLinkLabelSearchText.ts";
+import Migration0136 from "./Migrations/136_ScheduledTaskGateScript.ts";
 
 export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,6 +286,8 @@ export const migrationEntries = [
   [132, "WorkflowRunResultPreviews", Migration0132],
   [133, "DropCommandReceiptSequenceIndex", Migration0133],
   [134, "StripStoredToolOutputImageBytes", Migration0134],
+  [135, "RefreshLinkLabelSearchText", Migration0135],
+  [136, "ScheduledTaskGateScript", Migration0136],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -439,6 +443,8 @@ const UPSTREAM_MIGRATIONS_FROM_61 = [
   "WorkflowRunResultPreviews",
   "DropCommandReceiptSequenceIndex",
   "StripStoredToolOutputImageBytes",
+  "RefreshLinkLabelSearchText",
+  "ScheduledTaskGateScript",
 ] as const;
 
 const FORK_ONLY_MIGRATIONS = [

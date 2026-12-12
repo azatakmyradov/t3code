@@ -1,5 +1,5 @@
 import { FORK_CLI_COMMAND } from "@t3tools/shared/forkIdentity";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.access has no execute check.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.access has no execute check.
 import * as NodeFSP from "node:fs/promises";
 
 import type { DesktopCliCommandState } from "@t3tools/contracts";

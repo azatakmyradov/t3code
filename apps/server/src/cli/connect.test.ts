@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the Node HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -14,6 +14,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -353,6 +354,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           Layer.mergeAll(
             ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
             Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
           ),
         ),
       );
