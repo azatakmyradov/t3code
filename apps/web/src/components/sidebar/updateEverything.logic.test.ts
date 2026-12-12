@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
 import { forkReleaseForVersion } from "@t3tools/shared/releaseCompatibility";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,6 +24,9 @@ import {
   type UpdateRunMachineStatus,
   UPDATE_SLOW_AFTER_MS,
 } from "./updateEverything.logic";
+
+const codex = ProviderDriverKind.make("codex");
+const claude = ProviderDriverKind.make("claudeAgent");
 
 const runMachine = (overrides: Partial<UpdateRunMachine> = {}): UpdateRunMachine => ({
   environmentId: EnvironmentId.make("alvin"),
@@ -519,7 +526,7 @@ describe("update everything summary", () => {
       { label: "busy", outcome: { status: "skipped" } },
     ],
     providers: [
-      { status: "updated" },
+      { status: "updated", driver: codex, message: null },
       { status: "interrupted" },
       { status: "failed", line: "box · Codex: npm exited with code 1." },
     ],
@@ -664,9 +671,21 @@ describe("describeUpdateEverything", () => {
         },
       ],
       providerMachines: [
-        { environmentId: id("npm"), label: "bb-1", providers: ["Codex", "Claude"] },
-        { environmentId: id("local"), label: "Mainbook", providers: ["Codex"] },
-        { environmentId: id("manual"), label: "alvin", providers: ["Claude"] },
+        {
+          environmentId: id("npm"),
+          label: "bb-1",
+          candidates: [{ driver: codex }, { driver: claude }],
+        },
+        {
+          environmentId: id("local"),
+          label: "Mainbook",
+          candidates: [{ driver: codex }],
+        },
+        {
+          environmentId: id("manual"),
+          label: "alvin",
+          candidates: [{ driver: claude }],
+        },
       ],
       skipped: [
         { environmentId: id("manual"), label: "alvin", reason: "needs a manual update" },

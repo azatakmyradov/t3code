@@ -409,7 +409,8 @@ export const make = Effect.gen(function* () {
   const cache = yield* Cache.makeWith(lookup, {
     // A server can hold many worktrees on one host, each with its own CLI account selection.
     capacity: 128,
-    // A transient gh failure (a timeout, a locked keyring) is asked again on the next read.
+    // A timeout is remembered like a missing login: a gh that hangs once (e.g. on a stuck
+    // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
     timeToLive: (exit) =>
       Exit.isSuccess(exit)
         ? TOKEN_TTL
@@ -417,7 +418,6 @@ export const make = Effect.gen(function* () {
               Option.exists(
                 (error) =>
                   error._tag === "GitHubCliFailedError" ||
-                  error._tag === "GitHubCliTimeoutError" ||
                   error._tag === "GitHubAccountResolutionError",
               ),
             )

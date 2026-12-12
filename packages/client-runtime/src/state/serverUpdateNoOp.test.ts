@@ -181,7 +181,7 @@ const makeHarness = Effect.fn("ServerUpdateNoOpTest.makeHarness")(function* (
   return {
     run: () =>
       Effect.exit(
-        // @effect-diagnostics-next-line anyUnknownInErrorContext:off - updateServer is typed with an unknown error
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- updateServer is typed with an unknown error
         atoms.updateServer.run(registry, {
           environmentId: TARGET.environmentId,
           input: { targetVersion: "1.3.0" },
