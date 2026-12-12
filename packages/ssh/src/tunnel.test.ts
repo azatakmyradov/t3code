@@ -1262,7 +1262,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
           "--port",
           "0",
           "--base-dir",
-          `${home}/.t3`,
+          `${home}/${FORK_HOME_DIRECTORY}`,
         ]),
       );
       const externalPort = Number(
@@ -1281,7 +1281,10 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
               process.kill(
                 Number(
                   JSON.parse(
-                    NodeFS.readFileSync(`${home}/.t3/userdata/server-runtime.json`, "utf8"),
+                    NodeFS.readFileSync(
+                      `${home}/${FORK_HOME_DIRECTORY}/userdata/server-runtime.json`,
+                      "utf8",
+                    ),
                   ).pid,
                 ),
                 "SIGKILL",

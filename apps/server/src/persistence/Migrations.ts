@@ -443,6 +443,8 @@ const UPSTREAM_MIGRATIONS_FROM_61 = [
   "WorkflowRunResultPreviews",
   "DropCommandReceiptSequenceIndex",
   "StripStoredToolOutputImageBytes",
+  "RefreshLinkLabelSearchText",
+  "ScheduledTaskGateScript",
 ] as const;
 
 const FORK_ONLY_MIGRATIONS = [

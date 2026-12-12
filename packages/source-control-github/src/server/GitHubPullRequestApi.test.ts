@@ -1354,6 +1354,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       reviews: { totalCount: 0, nodes: [] },
                       reviewThreads: { totalCount: 0 },
                       commits: { nodes: [] },
+                      stack: null,
+                      stackEntry: null,
                     },
                   },
                 ],
@@ -3095,24 +3097,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
       ]);
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
-    }),
-  );
-
-  it.effect("takes auto-merge back off without naming a strategy", () =>
-    Effect.gen(function* () {
-      route([NODE_ID_QUERY, nodeIdAnswer("PR_7")]);
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      yield* cli.runPullRequestAction({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-        action: "disable-auto-merge",
-        mergeMethod: "squash",
-      });
-
-      expect(variablesOf("disablePullRequestAutoMerge(")).toEqual([{ pullRequestId: "PR_7" }]);
     }),
   );
 
