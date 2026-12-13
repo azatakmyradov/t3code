@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -16,6 +17,7 @@ import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 
 import {
   BUILD_MIGRATION_HEAD,
@@ -315,6 +317,23 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(yield* sql`SELECT * FROM pull_request_review_guides`, guides);
       assert.deepStrictEqual(yield* botTables, []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("startup shifts an upstream history already at this build's head", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dbPath = path.join(yield* fs.makeTempDirectoryScoped(), "statev2.sqlite");
+      yield* seedUpstream(latestUpstreamId).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+      );
+      const opened = yield* history.pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+      assert.deepStrictEqual(opened, migrationManifest);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("leaves unknown upstream histories untouched", () =>

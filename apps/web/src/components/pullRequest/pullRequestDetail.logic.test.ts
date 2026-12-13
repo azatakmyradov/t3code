@@ -997,6 +997,7 @@ describe("cached pull request detail", () => {
       ...accountA,
       viewer: "same-login",
       viewerReviewRequested: false,
+      reviewDecision: undefined,
       labels: [],
     };
     expect(pullRequestListEntryMatchesReference(row, accountA)).toBe(true);

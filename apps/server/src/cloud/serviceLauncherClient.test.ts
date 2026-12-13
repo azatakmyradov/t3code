@@ -297,7 +297,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
         yield* fs.writeFileString(file, "");
       }
       yield* Effect.promise(() => NodeFSP.symlink(home, alias, "junction"));
-      const shim = path.join(root, "t3.cmd");
+      const shim = path.join(root, "t3-fork.cmd");
       yield* fs.writeFileString(path.join(home, "runtime", "launchers"), `${shim}\r\n`);
       for (const baseDir of [home, alias]) {
         yield* fs.writeFileString(shim, `@echo off\r\n"${exe(home, "1.0.0")}" %*`);

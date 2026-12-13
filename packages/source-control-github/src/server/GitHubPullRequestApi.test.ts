@@ -4698,9 +4698,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
               encodeJson({
                 data: {
                   repository: {
-                    mergeCommitAllowed: true,
-                    squashMergeAllowed: false,
-                    rebaseMergeAllowed: true,
                     autoMergeAllowed: true,
                     viewerPermission: "READ",
                     pullRequest: {
@@ -4725,9 +4722,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
         assert.strictEqual(mockedExecute.mock.calls.length, 1);
         expect(varsAt(0)).toMatchObject({ owner: "acme", name: "web", number: 7 });
-        expect(queryAt(0)).toContain("mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed");
+        expect(queryAt(0)).toContain("autoMergeAllowed viewerPermission");
         expect(access).toEqual({
-          mergeCapabilities: { merge: true, squash: false, rebase: true },
           autoMergeAllowed: true,
           canWrite: false,
           canDeleteBranch: false,
@@ -4747,9 +4743,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
               encodeJson({
                 data: {
                   repository: {
-                    mergeCommitAllowed: true,
-                    squashMergeAllowed: false,
-                    rebaseMergeAllowed: true,
                     autoMergeAllowed: true,
                     viewerPermission: "READ",
                     pullRequest: {
@@ -4772,9 +4765,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
               encodeJson({
                 data: {
                   repository: {
-                    mergeCommitAllowed: true,
-                    squashMergeAllowed: false,
-                    rebaseMergeAllowed: true,
                     autoMergeAllowed: true,
                     viewerPermission: "READ",
                     pullRequest: {
@@ -4806,7 +4796,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(mockedExecute.mock.calls.length, 2);
       expect(access).toEqual({
-        mergeCapabilities: { merge: true, squash: false, rebase: true },
         autoMergeAllowed: true,
         canWrite: false,
         canDeleteBranch: false,

@@ -453,7 +453,7 @@ const reconcileUpstreamMigrations = Effect.fn("reconcileUpstreamMigrations")(fun
       if (history === null) {
         return yield* new Migrator.MigrationError({
           kind: "BadState",
-          message: "Cannot upgrade upstream migration history with unexpected migrations.",
+          message: "Cannot upgrade upstream migration history with unexpected later migrations.",
         });
       }
       const recordedNames = new Set(recorded.map(({ name }) => name));
@@ -508,7 +508,7 @@ export function checkMigrationHistory(
   if (history === null) {
     return {
       reason:
-        "Cannot upgrade upstream migration history with unexpected migrations. Start the build that wrote this database.",
+        "Cannot upgrade upstream migration history with unexpected later migrations. Start the build that wrote this database.",
     };
   }
   const latest = history.at(-1)?.id ?? 0;
