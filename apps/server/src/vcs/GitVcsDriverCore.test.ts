@@ -2345,8 +2345,7 @@ it.effect("backs off and logs failed fetch attempts across linked worktrees", ()
           if (!ChildProcess.isStandardCommand(command)) {
             return yield* Effect.die("expected a standard Git command");
           }
-          // Each background fetch starts with a dry-run download.
-          if (command.args.includes("fetch") && command.args.includes("--dry-run")) {
+          if (command.args.includes("fetch")) {
             yield* Ref.update(fetchAttempts, (count) => count + 1);
             return makeNonRepositoryHandle();
           }
