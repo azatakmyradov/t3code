@@ -406,7 +406,6 @@ const forkMigrationId = (upstreamId: number) => {
   return migrationEntries.find(([, entryName]) => entryName === name)![0];
 };
 
-/** The history as startup's upstream reconciliation leaves it, or null when startup rejects it. */
 function reconciledUpstreamHistory(
   history: ReadonlyArray<MigrationRow>,
   throughId: number,
