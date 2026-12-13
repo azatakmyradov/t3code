@@ -88,7 +88,7 @@ async function render(props: Partial<ComponentProps<typeof BranchToolbar>>) {
   );
 }
 
-it("keeps machine choices usable when the combined row's workspace is locked", async () => {
+it("keeps machine choices usable when the workspace is locked", async () => {
   const onEnvironmentChange = vi.fn();
   await render({
     onEnvironmentChange,
@@ -111,9 +111,6 @@ it("keeps machine choices usable when the combined row's workspace is locked", a
   expect(document.querySelector('[role="menu"]')).toBeNull();
 
   await userEvent.click(trigger);
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "New worktree" }))
-    .toHaveAttribute("aria-disabled", "true");
   await userEvent.click(page.getByRole("menuitemradio", { name: "remote" }));
   expect(onEnvironmentChange).toHaveBeenCalledWith("remote");
 });
