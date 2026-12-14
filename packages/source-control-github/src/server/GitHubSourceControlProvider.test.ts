@@ -570,7 +570,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         (cwd) => provider.listChangeRequests({ cwd, headSelector: "feature", state: "open" }),
         { concurrency: "unbounded" },
       ).pipe(Effect.forkChild);
-      yield* TestClock.adjust("50 millis");
+      yield* TestClock.adjust("500 millis");
       assert.deepStrictEqual(
         (yield* Fiber.join(lookups)).map((rows) => rows[0]?.number),
         [1, 2],
@@ -610,6 +610,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];
     const credentialContexts: unknown[] = [];
+    const reserves: Array<boolean | undefined> = [];
     const restNode = (number: number, mergedAt: string | null) => ({
       number,
       title: `PR ${number}`,
@@ -632,6 +633,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
           Effect.sync(() => {
             paths.push(input.path);
             credentialContexts.push(input.credentialContext);
+            reserves.push(input.allowReserve);
             return restResponse([restNode(8, null), restNode(7, "2026-01-01T00:00:00Z")]);
           }),
       },
@@ -662,13 +664,17 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       );
       assert.include(paths[0], "repos/acme/web/pulls?head=me%3Amain");
       assert.deepStrictEqual(credentialContexts, [{ cwd: "/repo" }, { cwd: "/repo" }]);
-      yield* gh.listChangeRequests({
-        cwd: "/repo",
-        headSelector: "me:main",
-        state: "open",
-        repository: "me/web",
-      });
+      yield* gh
+        .listChangeRequests({
+          cwd: "/repo",
+          headSelector: "me:main",
+          state: "open",
+          repository: "me/web",
+        })
+        .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
       assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain");
+      // Background open lookups leave the quota reserve to the user's own actions.
+      assert.deepStrictEqual(reserves, [false, false, true]);
       assert.lengthOf(graphqlCalls, 0);
     }).pipe(Effect.provide(layer));
   });

@@ -50,6 +50,7 @@ interface UpdateEverythingDialogProps {
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
   readonly onConfirm: () => void;
+  readonly notes?: ReadonlyArray<string>;
   /** Machines are still looking for provider updates, so more rows can appear. */
   readonly checking?: boolean;
 }
@@ -95,6 +96,7 @@ function UpdateEverythingDialogContent({
   restarts,
   onConfirm,
   cancelRef,
+  notes = [],
   checking = false,
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
@@ -120,7 +122,7 @@ function UpdateEverythingDialogContent({
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = updating.length === 0;
-  const hasBody = updating.length > 0 || skipped.length > 0;
+  const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
 
   return (
     <>
@@ -174,6 +176,11 @@ function UpdateEverythingDialogContent({
       {hasBody ? (
         <ScrollArea scrollFade>
           <div className="flex flex-col gap-3 px-6 pb-4">
+            {notes.map((note) => (
+              <p key={note} className="text-muted-foreground text-sm">
+                {note}
+              </p>
+            ))}
             {/* Machine names truncate first. Provider lists wrap between names, never inside one. */}
             {updating.length > 0 ? (
               <div

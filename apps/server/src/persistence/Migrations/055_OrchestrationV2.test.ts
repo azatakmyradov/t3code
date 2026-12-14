@@ -15,7 +15,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 137 }, (_, index) => index + 1),
+        Array.from({ length: 145 }, (_, index) => index + 1),
       );
     }),
   );
@@ -111,6 +111,14 @@ layer("055_OrchestrationV2", (it) => {
         [135, "RefreshLinkLabelSearchText"],
         [136, "ScheduledTaskGateScript"],
         [137, "DropUnusedNodeAndTurnItemIndexes"],
+        [138, "EffectClaimIndex"],
+        [139, "ActiveShellIndexDelegatedFrom"],
+        [140, "TurnItemFoldPlanningIndexes"],
+        [141, "LimitRecoveryWakeIndex"],
+        [142, "PendingHandoffIndex"],
+        [143, "ThreadWorktreeLookupIndex"],
+        [144, "IssueThreadIndex"],
+        [145, "ScheduledTaskSendMode"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -214,6 +222,14 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 135, name: "RefreshLinkLabelSearchText" },
         { migration_id: 136, name: "ScheduledTaskGateScript" },
         { migration_id: 137, name: "DropUnusedNodeAndTurnItemIndexes" },
+        { migration_id: 138, name: "EffectClaimIndex" },
+        { migration_id: 139, name: "ActiveShellIndexDelegatedFrom" },
+        { migration_id: 140, name: "TurnItemFoldPlanningIndexes" },
+        { migration_id: 141, name: "LimitRecoveryWakeIndex" },
+        { migration_id: 142, name: "PendingHandoffIndex" },
+        { migration_id: 143, name: "ThreadWorktreeLookupIndex" },
+        { migration_id: 144, name: "IssueThreadIndex" },
+        { migration_id: 145, name: "ScheduledTaskSendMode" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
