@@ -137,6 +137,8 @@ jobs:
         run: vp run build:desktop
       - name: Verify preload bundle output
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
+      - name: Check the web app's startup chunk budget
+        run: node apps/web/scripts/verify-eager-chunks.ts
       - name: Check fork release requirements
         run: vp test run scripts/fork-release.test.ts scripts/smoke-cli-archive.test.ts
       - name: Read server version

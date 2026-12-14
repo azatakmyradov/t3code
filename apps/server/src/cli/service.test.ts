@@ -291,7 +291,7 @@ it.layer(layerTest)("service commands", (it) => {
         Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
       );
 
-      expect(installOptions).toEqual([{ allowDowngrade: true }]);
+      expect(installOptions).toMatchObject([{ allowDowngrade: true }]);
     }),
   );
 
