@@ -138,13 +138,11 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   await expect.element(label).toBeVisible();
   const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
   const triggerLeft = trigger.element().getBoundingClientRect().left;
-  await vi.waitFor(
-    () =>
-      expect(popup.getBoundingClientRect().left).toBeCloseTo(
-        trigger.element().getBoundingClientRect().right,
-        0,
-      ),
-    { timeout: 5000 },
+  await vi.waitFor(() =>
+    expect(popup.getBoundingClientRect().left).toBeCloseTo(
+      trigger.element().getBoundingClientRect().right,
+      0,
+    ),
   );
   const popupLeft = popup.getBoundingClientRect().left;
 
