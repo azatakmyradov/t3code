@@ -28,18 +28,8 @@
     " är tillgänglig. Den kan innehålla en korrigering."
   ],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Laddar ner ",
-    ["version"],
-    ". T3 Code startar om när nedladdningen är klar."
-  ],
-  "0bd4046617777107": [
-    "Laddar ner ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). T3 Code startar om när nedladdningen är klar."
-  ],
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."],
   "542df728e6d87def": "Sök efter uppdateringar på versionssidan.",
   "c53bda742e62e95f": "Öppna versioner",
   "d9798df2bfdb7606": "Din organisations hanterade policy hindrade T3 Code från att starta. Skicka informationen nedan till din IT-administratör.",
@@ -60,21 +50,30 @@
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "c3833e8fb4e7d79b": "Faller tillbaka på Windows-backend så att T3 Code kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
   "191586a5170d0066": "En annan T3 Fork-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3-fork update`. Om den äldre startaren inte kan uppdatera kör du `t3-fork service uninstall` och installerar eventuellt om med `t3-fork service install` från ett aktuellt CLI. Installera den senaste T3 Fork-CLI:n om `t3-fork` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan T3 Fork igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "974f8ad87e2e8b5b": [
-    "T3 Forks bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "97062b42ddb359ca": [
+    "Another T3 Fork server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3-fork update`. If the older launcher cannot update, run `t3-fork service uninstall` and optionally reinstall with `t3-fork service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "f73a65e764a28458": [
+    "The T3 Fork background service is using this T3 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t3-fork service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna T3 Fork igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "b667d08f5c80c23a": [
-    "T3 Forks bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "312a77dbe7030b1d": [
+    "The T3 Fork background service is using this T3 home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t3-fork service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna T3 Fork igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "a779e09de6813230": [
     "En annan T3 Fork-server (till exempel `t3-fork serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",

@@ -25,7 +25,7 @@ import {
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as Persistence from "../platform/persistence.ts";
+import { makeInMemoryStorage } from "../../testkit/FakePlatform.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
@@ -153,24 +153,10 @@ const makeHarness = Effect.fn("ServerUpdateNoOpTest.makeHarness")(function* (
       }),
     retryNow: () => Effect.void,
   });
-  const cache = Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeedNone,
-    saveShell: () => Effect.void,
-    loadThread: () => Effect.succeedNone,
-    saveThread: () => Effect.void,
-    removeThread: () => Effect.void,
-    loadVcsRefs: () => Effect.succeedNone,
-    saveVcsRefs: () => Effect.void,
-    removeVcsRefs: () => Effect.void,
-    clearVcsRefs: () => Effect.void,
-    clear: () => Effect.void,
-    loadServerConfig: () => Effect.succeedNone,
-    saveServerConfig: () => Effect.void,
-  });
   const runtime = Atom.runtime(
     Layer.merge(
       Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-      Layer.succeed(Persistence.EnvironmentCacheStore, cache),
+      makeInMemoryStorage().makeLayer(),
     ),
   );
   const configAtom = Atom.make(config);

@@ -26,7 +26,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `${FORK_APP_ID}.dev.${devBundleIdSuffix || "local"}`
   : FORK_APP_ID;
 const APP_PROTOCOL_SCHEMES = isDevelopment ? [FORK_DEVELOPMENT_SCHEME] : [FORK_DESKTOP_SCHEME];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -276,7 +276,9 @@ export function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "T3 Fork captures the active window when you use the snapshot shortcut.",
+      "T3 Fork uses screen access for window snapshots and to start chat minimap audio sync. Sync stops video immediately.",
+    NSAudioCaptureUsageDescription:
+      "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
     NSDocumentsFolderUsageDescription: "T3 Fork reads project files you open in the desktop app.",
   };
 }

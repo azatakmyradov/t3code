@@ -24,18 +24,8 @@
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "f5d6ce2d99bfd656": [
-    "Baixando ",
-    ["version"],
-    ". O T3 Code reinicia quando o download terminar."
-  ],
-  "0bd4046617777107": [
-    "Baixando ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). O T3 Code reinicia quando o download terminar."
-  ],
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."],
   "542df728e6d87def": "Confira se há atualizações na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "d9798df2bfdb7606": "A política gerenciada da sua organização impediu o T3 Code de iniciar. Envie os detalhes abaixo para o administrador de TI.",
@@ -56,21 +46,30 @@
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "c3833e8fb4e7d79b": "Usando o backend do Windows para que o T3 Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "191586a5170d0066": "Outro servidor do T3 Fork, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3-fork update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3-fork service uninstall` e, se quiser, reinstale com `t3-fork service install` a partir de uma CLI atual. Instale a CLI mais recente do T3 Fork se o `t3-fork` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o T3 Fork. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "974f8ad87e2e8b5b": [
-    "O serviço em segundo plano do T3 Fork está usando este T3 home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Pare-o com `t3-fork service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Fork. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  "97062b42ddb359ca": [
+    "Another T3 Fork server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3-fork update`. If the older launcher cannot update, run `t3-fork service uninstall` and optionally reinstall with `t3-fork service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "b667d08f5c80c23a": [
-    "O serviço em segundo plano do T3 Fork está usando este T3 home (PID ",
+  "f73a65e764a28458": [
+    "The T3 Fork background service is using this T3 home (PID ",
     ["pid"],
-    ", porta ",
+    ", port ",
     ["port"],
-    "). Pare-o com `t3-fork service uninstall`, passando `--base-dir` com este T3 home, e reabra o T3 Fork. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    ", version ",
+    ["version"],
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "312a77dbe7030b1d": [
+    "The T3 Fork background service is using this T3 home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "a779e09de6813230": [
     "Outro servidor do T3 Fork (por exemplo, `t3-fork serve` ou um iniciado por SSH) está usando este T3 home (PID ",

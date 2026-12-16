@@ -1,3 +1,9 @@
+import * as ConfigProvider from "effect/ConfigProvider";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -281,7 +287,11 @@ function makeService(input: {
         ),
       ),
     ),
-    (context) => Effect.provideContext(PullRequestService.make, context),
+    (context) =>
+      Layer.build(PullRequestService.layer).pipe(
+        Effect.provideContext(context),
+        Effect.map((services) => Context.get(services, PullRequestService.PullRequestService)),
+      ),
   );
 }
 
@@ -4413,7 +4423,7 @@ it.effect("shares detail and activity for a minute, and for ten once merged", ()
   }),
 );
 
-it.effect("re-reads an open pull request after a turn, but not a merged one", () =>
+it.effect("refreshes all details after a turn and keeps merged activity cached", () =>
   Effect.gen(function* () {
     const reads: Array<string> = [];
     const service = yield* makeService({
@@ -4455,7 +4465,7 @@ it.effect("re-reads an open pull request after a turn, but not a merged one", ()
     assert.deepStrictEqual(yield* reread, ["activity #1", "activity #2", "detail #1", "detail #2"]);
     for (let turn = 0; turn < 3; turn++) {
       yield* service.refreshAfterTurn(merged.projectId);
-      assert.deepStrictEqual(yield* reread, ["activity #1", "detail #1"]);
+      assert.deepStrictEqual(yield* reread, ["activity #1", "detail #1", "detail #2"]);
     }
     yield* service.invalidate({ reference: merged });
     assert.deepStrictEqual(yield* reread, ["activity #2", "detail #2"]);
@@ -8037,7 +8047,7 @@ it.effect("keeps the change request being ticked through, not the one pressed fi
   }),
 );
 
-it.effect("puts a listing and a press for one host on a single viewer lookup", () =>
+it.effect("separates background and interactive viewer lookups by pause policy", () =>
   Effect.gen(function* () {
     let viewerLookups = 0;
     const service = yield* makeService({
@@ -8067,7 +8077,7 @@ it.effect("puts a listing and a press for one host on a single viewer lookup", (
       concurrency: 2,
     });
 
-    assert.strictEqual(viewerLookups, 1);
+    assert.strictEqual(viewerLookups, 2);
   }),
 );
 
@@ -9145,4 +9155,164 @@ it.effect("rejects a deleted fallback project before serving its cached linked P
     assert.strictEqual(reads, 1);
     assert.strictEqual(verifications, 1);
   }),
+);
+
+it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
+  Effect.gen(function* () {
+    let body = "Old description";
+    let held: string | undefined;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest((held ??= body))),
+          forgetChangeRequestReads: () =>
+            Effect.sync(() => {
+              held = undefined;
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    body = "New description";
+    yield* TestClock.adjust("61 seconds");
+    assert.strictEqual((yield* service.detail(ref)).body, "New description");
+  }),
+);
+it.effect("says when to retry a host whose viewer lookup is rate-limited", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "on github.com", workspaceRoot: "/a", repository: "ping/one" }),
+        project({
+          id: "p2",
+          title: "on the enterprise install",
+          workspaceRoot: "/b",
+          repository: "ping/two",
+          host: "ghe.example.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewer: ({ host }) =>
+            host === "ghe.example.com"
+              ? Effect.fail(
+                  new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "getViewer",
+                    reason: "rate-limited",
+                    detail: "HTTP 429",
+                    retryAt: 120_000,
+                  }),
+                )
+              : Effect.succeed("octocat"),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(
+      result.errors.map(({ projectId, message }) => [projectId, message]),
+      [
+        [
+          "p2",
+          "Reads of ping/two are paused due to a rate limit. Retry at 1970-01-01T00:02:00.000Z.",
+        ],
+      ],
+    );
+  }),
+);
+it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("bitbucket");
+    const host = "bitbucket.org";
+    const detail =
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const authorizations: Array<string | undefined> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            authorizations.push(authorization);
+            const response =
+              authorization === undefined
+                ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+                : url.pathname.endsWith("/user")
+                  ? Response.json({ nickname: "bitbucket-user" })
+                  : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const { service } = yield* makePullRequestServiceHarness({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host,
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const unauthenticated = {
+      _tag: "PullRequestUnavailableError",
+      reason: "cli-unauthenticated",
+      provider,
+      requirement: detail,
+    };
+
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(
+      yield* Effect.flip(
+        service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
+      ),
+    ).toMatchObject(unauthenticated);
+    expect(authorizations).toEqual([undefined]);
+    expect(yield* rateLimits.check({ provider, host })).toBe(0);
+
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    expect(yield* service.list({ state: "open" })).toMatchObject({
+      viewers: { [host]: "bitbucket-user" },
+      errors: [],
+    });
+    expect(authorizations).toEqual([
+      undefined,
+      "Bearer saved-access-token",
+      "Bearer saved-access-token",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );
