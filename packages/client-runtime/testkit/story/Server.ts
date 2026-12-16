@@ -1,3 +1,4 @@
+import { forkReleaseForVersion } from "@t3tools/shared/releaseCompatibility";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -385,6 +386,7 @@ export const Server = {
       label: `Update Host (${id})`,
       httpBaseUrl: `https://${id}.example.test`,
       serverVersion: "0.0.30",
+      release: forkReleaseForVersion("0.0.30"),
       capabilities: {
         repositoryIdentity: true,
         connectionProbe: true,
