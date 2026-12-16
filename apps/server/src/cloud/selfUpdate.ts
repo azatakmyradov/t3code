@@ -195,12 +195,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
       if (desktopAppUpdate.available) {
-        const result = yield* desktopAppUpdate.run(
-          reportProgress,
-          input.channel === undefined
-            ? undefined
-            : { channel: input.channel, targetVersion: input.targetVersion },
-        );
+        const result = yield* desktopAppUpdate.run(reportProgress, {
+          targetVersion: input.targetVersion,
+          ...(input.channel === undefined ? {} : { channel: input.channel }),
+        });
         // Old clients interpret every success as a restart acknowledgement.
         if (
           result.outcome === "up-to-date" &&
