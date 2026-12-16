@@ -15,7 +15,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 145 }, (_, index) => index + 1),
+        Array.from({ length: 150 }, (_, index) => index + 1),
       );
     }),
   );
@@ -119,6 +119,11 @@ layer("055_OrchestrationV2", (it) => {
         [143, "ThreadWorktreeLookupIndex"],
         [144, "IssueThreadIndex"],
         [145, "ScheduledTaskSendMode"],
+        [146, "SubagentResultTransferIndex"],
+        [147, "EffectOutboxPruneIndex"],
+        [148, "WorkflowStepThreadIndex"],
+        [149, "HomeWidgets"],
+        [150, "HomeWidgetInlineWorkOutput"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -230,6 +235,11 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 143, name: "ThreadWorktreeLookupIndex" },
         { migration_id: 144, name: "IssueThreadIndex" },
         { migration_id: 145, name: "ScheduledTaskSendMode" },
+        { migration_id: 146, name: "SubagentResultTransferIndex" },
+        { migration_id: 147, name: "EffectOutboxPruneIndex" },
+        { migration_id: 148, name: "WorkflowStepThreadIndex" },
+        { migration_id: 149, name: "HomeWidgets" },
+        { migration_id: 150, name: "HomeWidgetInlineWorkOutput" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

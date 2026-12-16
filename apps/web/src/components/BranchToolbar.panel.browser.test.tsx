@@ -91,6 +91,7 @@ async function render(props: Partial<ComponentProps<typeof BranchToolbar>>) {
 it("keeps machine choices usable when the workspace is locked", async () => {
   const onEnvironmentChange = vi.fn();
   await render({
+    panelSection: "machine",
     onEnvironmentChange,
     availableEnvironments: ["local", "remote"].map((id) => ({
       environmentId: EnvironmentId.make(id),

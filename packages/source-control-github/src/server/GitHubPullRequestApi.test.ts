@@ -2615,8 +2615,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       const last = mockedExecute.mock.calls.length - 1;
-      expect(varsAt(last)["after"]).toBe(`c${listed - 100}`);
-      expect(listed - (3 + 6 + 12 + 24 + 48 + 96 + 192 + 384 + 768)).toBe(1000);
+      expect(varsAt(last)["after"]).toBe(`c${listed - Number(varsAt(last)["first"])}`);
+      expect(listed).toBe(1000);
       assert.strictEqual(batch.items.length, 0);
       assert.isTrue(batch.truncated);
     }),

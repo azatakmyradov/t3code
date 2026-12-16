@@ -28,16 +28,8 @@
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
-  "f5d6ce2d99bfd656": [
-    ["version"],
-    " wird heruntergeladen. T3 Code startet neu, wenn der Download fertig ist."
-  ],
-  "0bd4046617777107": [
-    ["version"],
-    " wird heruntergeladen (",
-    ["percent"],
-    " %). T3 Code startet neu, wenn der Download fertig ist."
-  ],
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."],
   "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
   "c53bda742e62e95f": "Releases öffnen",
   "d9798df2bfdb7606": "Die verwaltete Richtlinie deiner Organisation hat den Start von T3 Code verhindert. Sende die folgenden Details an deinen IT-Administrator.",
@@ -58,21 +50,30 @@
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
   "c3833e8fb4e7d79b": "Es wird auf das Windows-Backend ausgewichen, damit T3 Code sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
   "191586a5170d0066": "Ein anderer T3-Fork-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3-fork update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3-fork service uninstall` aus und installiere ihn optional mit `t3-fork service install` aus einer aktuellen CLI neu. Installiere die neueste T3-Fork-CLI, wenn `t3-fork` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne T3 Fork dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "974f8ad87e2e8b5b": [
-    "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    ", Version ",
-    ["version"],
-    "). Stoppe ihn mit `t3-fork service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne T3 Fork dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  "97062b42ddb359ca": [
+    "Another T3 Fork server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3-fork update`. If the older launcher cannot update, run `t3-fork service uninstall` and optionally reinstall with `t3-fork service install` from a current CLI. Pass `",
+    ["flag"],
+    "` to each command. Then reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "b667d08f5c80c23a": [
-    "Der T3-Code-Hintergrunddienst verwendet dieses T3-Home (PID ",
+  "f73a65e764a28458": [
+    "The T3 Fork background service is using this T3 home (PID ",
     ["pid"],
-    ", Port ",
+    ", port ",
     ["port"],
-    "). Stoppe ihn mit `t3-fork service uninstall` und übergib dabei `--base-dir` mit diesem T3-Home, und öffne T3 Fork dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+    ", version ",
+    ["version"],
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
+  ],
+  "312a77dbe7030b1d": [
+    "The T3 Fork background service is using this T3 home (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Stop it with `",
+    ["command"],
+    "` and reopen T3 Fork. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
   "a779e09de6813230": [
     "Ein anderer T3-Code-Server (zum Beispiel `t3-fork serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",

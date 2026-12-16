@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -318,9 +319,9 @@ describe("runUpdateEverything", () => {
     });
     let finishProviders = (_value: string) => {};
     const run = runUpdateEverything({
-      downloadLocal: async () => {
+      prepareLocal: async () => {
         calls.push("download");
-        return true;
+        return "0.0.50";
       },
       updateProviders: () =>
         new Promise<string>((resolve) => {
@@ -337,14 +338,18 @@ describe("runUpdateEverything", () => {
     await started;
     expect(calls).toEqual(["download", "providers"]);
     finishProviders("provider results");
-    expect(await run).toEqual({ localReady: true, providers: "provider results", servers: 2 });
+    expect(await run).toEqual({
+      localVersion: "0.0.50",
+      providers: "provider results",
+      servers: 2,
+    });
     expect(calls).toEqual(["download", "providers", "servers"]);
   });
 
   it("still updates remote machines when the local download fails", async () => {
     const calls: string[] = [];
     const result = await runUpdateEverything({
-      downloadLocal: async () => false,
+      prepareLocal: async () => null,
       updateProviders: async () => {
         calls.push("providers");
       },
@@ -354,7 +359,7 @@ describe("runUpdateEverything", () => {
     });
 
     expect(calls).toEqual(["providers", "servers"]);
-    expect(result.localReady).toBe(false);
+    expect(result.localVersion).toBeNull();
   });
 
   it("stages servers while providers install and updates each once its own stage settles", async () => {
@@ -364,6 +369,7 @@ describe("runUpdateEverything", () => {
     let failSlowStage = () => {};
     const providers = new Promise<void>((resolve) => (finishProviders = resolve));
     const run = runUpdateEverything({
+      prepareLocal: async () => null,
       updateProviders: () => {
         calls.push("providers");
         return providers.then(() => {
@@ -516,21 +522,24 @@ describe("update capsule", () => {
 });
 
 describe("update everything summary", () => {
-  const result = collectUpdateEverythingResult({
-    localVersion: "0.0.50",
-    localFailures: ["Could not download update: Network error."],
-    servers: [
-      { label: "alvin", outcome: { status: "failed", message: "Download failed." } },
-      { label: "box", outcome: { status: "updated" } },
-      { label: "studio", outcome: { status: "updated" } },
-      { label: "busy", outcome: { status: "skipped" } },
-    ],
-    providers: [
-      { status: "updated", driver: codex, message: null },
-      { status: "interrupted" },
-      { status: "failed", line: "box · Codex: npm exited with code 1." },
-    ],
-  });
+  const result = collectUpdateEverythingResult(
+    {
+      localVersion: "0.0.50",
+      localFailures: ["Could not download update: Network error."],
+      servers: [
+        { label: "alvin", outcome: { status: "failed", message: "Download failed." } },
+        { label: "box", outcome: { status: "updated" } },
+        { label: "studio", outcome: { status: "updated" } },
+        { label: "busy", outcome: { status: "skipped" } },
+      ],
+      providers: [
+        { status: "updated", driver: codex, message: null },
+        { status: "interrupted" },
+        { status: "failed", line: "box · Codex: npm exited with code 1." },
+      ],
+    },
+    mSource,
+  );
 
   it("counts updates and names the machine of each failure", () => {
     expect(result).toEqual({
@@ -547,7 +556,7 @@ describe("update everything summary", () => {
   });
 
   it("includes this app only when the relaunch landed on its version", () => {
-    expect(getUpdateEverythingToastView(result, "0.0.50")).toEqual({
+    expect(getUpdateEverythingToastView(result, "0.0.50", mSource)).toEqual({
       type: "error",
       title: "Updated this app, 2 servers, and 1 provider",
       description: [
@@ -556,7 +565,7 @@ describe("update everything summary", () => {
         "box · Codex: npm exited with code 1.",
       ].join("\n"),
     });
-    expect(getUpdateEverythingToastView({ ...result, failures: [] }, "0.0.40")).toEqual({
+    expect(getUpdateEverythingToastView({ ...result, failures: [] }, "0.0.40", mSource)).toEqual({
       type: "success",
       title: "Updated 2 servers and 1 provider",
     });
@@ -565,9 +574,9 @@ describe("update everything summary", () => {
   it("reports a failure when nothing updated, and nothing when nothing finished", () => {
     const empty = { localVersion: null, updatedServers: 0, updatedProviders: 0, restarting: [] };
     expect(
-      getUpdateEverythingToastView({ ...empty, failures: ["alvin: offline"] }, "0.0.50"),
+      getUpdateEverythingToastView({ ...empty, failures: ["alvin: offline"] }, "0.0.50", mSource),
     ).toEqual({ type: "error", title: "Update failed", description: "alvin: offline" });
-    expect(getUpdateEverythingToastView({ ...empty, failures: [] }, "0.0.50")).toBeNull();
+    expect(getUpdateEverythingToastView({ ...empty, failures: [] }, "0.0.50", mSource)).toBeNull();
   });
 
   it("names servers still restarting when this app relaunched", () => {
@@ -575,6 +584,7 @@ describe("update everything summary", () => {
       getUpdateEverythingToastView(
         { ...result, failures: [], restarting: ["alvin", "zbook"] },
         "0.0.50",
+        mSource,
       ),
     ).toEqual({
       type: "success",
