@@ -33,7 +33,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -1633,12 +1633,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         cookie: "session",
       });
       expect(fetched).toEqual([
-        {
-          url: media.fetchUrl,
-          cwd: "/repo",
-          headers: { range: "bytes=0-4" },
-          repository: "owner/repo",
-        },
+        { url: media.fetchUrl, headers: { range: "bytes=0-4" }, repository: "owner/repo" },
       ]);
       expect(response.status).toBe(206);
       // The upstream sent no type, so it comes from the file name the host gave the media.

@@ -9,7 +9,6 @@ import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
-  PullRequestListProjectError,
   PullRequestListResult,
   ProjectId,
   RepositoryIdentity,
@@ -21,26 +20,22 @@ import type {
   PullRequestListCursors,
   PullRequestListFilters,
   PullRequestListState,
-  PullRequestRef,
   PullRequestState,
   PullRequestSummary,
   ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
+import {
+  comparePullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
-export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
-  readonly environmentId: EnvironmentId;
-}
-
 export interface EnvironmentPullRequestStat extends PullRequestDiffStat {
-  readonly environmentId: EnvironmentId;
-}
-
-export interface EnvironmentPullRequestError extends PullRequestListProjectError {
   readonly environmentId: EnvironmentId;
 }
 
@@ -289,14 +284,9 @@ export function pullRequestEntryViewer(
   entry: ScopedEntry,
   viewers: PullRequestViewers,
 ): string | null {
-  // Repositories on one host can use different accounts. Older servers and snapshots only
-  // carry the environment/host map, so keep reading it when the row has no account of its own.
   return normalize(entry.viewer ?? viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
 }
 
-/**
- * Authorship follows the account that read each repository, which may differ even on one host.
- */
 function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): boolean {
   const viewer = pullRequestEntryViewer(entry, viewers);
   return viewer !== null && normalize(entry.author?.login) === viewer;
@@ -361,7 +351,7 @@ export function matchesPullRequestFilters(
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
     (filters.author === undefined ||
       entry.author?.login.toLowerCase() ===
-        resolvePullRequestAuthorFilter(filters.author, entry.viewer ?? viewer).toLowerCase())
+        resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())
   );
 }
 
@@ -390,15 +380,18 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
-  const account =
-    entry.expectedAccountId === undefined ? "" : `:${JSON.stringify(entry.expectedAccountId)}`;
-  return `${scope}${entry.projectId}:${entry.host}:${entry.repository}#${entry.number}${account}`;
+  return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
 }
 
 export interface PullRequestStatsTarget {
   readonly environmentId: EnvironmentId;
   readonly input: {
-    readonly refs: ReadonlyArray<PullRequestRef>;
+    readonly refs: ReadonlyArray<{
+      readonly projectId: ProjectId;
+      readonly host: string;
+      readonly repository: string;
+      readonly number: number;
+    }>;
   };
 }
 
@@ -430,7 +423,7 @@ export function pullRequestStatsKeysToRequest(
         entry.additions === 0 &&
         entry.deletions === 0 &&
         !requested.has(key) &&
-        !hasPullRequestDiffStat(entry, statsByRow)
+        readPullRequestDiffStat(statsByRow, entry) === undefined
       );
     }),
   );
@@ -456,9 +449,6 @@ export function pullRequestStatsBatches(
       ref: {
         projectId: entry.projectId,
         host: entry.host,
-        ...(entry.expectedAccountId === undefined
-          ? {}
-          : { expectedAccountId: entry.expectedAccountId }),
         repository: entry.repository,
         number: entry.number,
       },
@@ -546,19 +536,16 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
   authored: ReadonlyArray<Entry>,
   reviewRequested: ReadonlyArray<Entry>,
 ): ReadonlyArray<PullRequestGroup<Entry>> {
-  // Matched by URL and reading account: each list may hold the pull request under a different
-  // environment, while repositories that read it as different accounts stay separate rows.
-  const keyOf = (entry: Entry) =>
-    JSON.stringify([entry.url, entry.viewer ?? null, entry.expectedAccountId ?? null]);
-  const authoredByKey = new Map(authored.map((entry) => [keyOf(entry), entry]));
+  // Matched by URL: each list may hold the pull request under a different environment.
+  const authoredByKey = new Map(authored.map((entry) => [entry.url, entry]));
   const reviewByKey = new Map(
     reviewRequested.flatMap((entry) =>
-      authoredByKey.has(keyOf(entry)) ? [] : [[keyOf(entry), entry] as const],
+      authoredByKey.has(entry.url) ? [] : [[entry.url, entry] as const],
     ),
   );
   const others: Entry[] = [];
   for (const entry of entries) {
-    const key = keyOf(entry);
+    const key = entry.url;
     if (authoredByKey.has(key)) {
       authoredByKey.set(key, entry);
     } else if (reviewByKey.has(key)) {
@@ -597,7 +584,6 @@ export function mergePullRequestDiffStats(
     readonly projectId: string;
     readonly host?: string | undefined;
     readonly repository: string;
-    readonly expectedAccountId?: string | undefined;
     readonly number: number;
     readonly additions: number;
     readonly deletions: number;
@@ -614,117 +600,22 @@ export function mergePullRequestDiffStats(
   return next;
 }
 
-interface PullRequestDiffStatScope {
+export const pullRequestDiffStatKey = (row: {
   readonly environmentId: string;
   readonly projectId: string;
   readonly host?: string | undefined;
   readonly repository: string;
-  readonly expectedAccountId?: string | undefined;
   readonly number: number;
-}
+}) =>
+  `${row.environmentId} ${row.projectId} ${row.host?.toLowerCase() ?? ""} ${row.repository.toLowerCase()} ${row.number}`;
 
-export const pullRequestDiffStatKey = (row: PullRequestDiffStatScope) =>
-  JSON.stringify([
-    row.environmentId,
-    row.projectId,
-    row.host?.toLowerCase() ?? null,
-    row.repository.toLowerCase(),
-    row.expectedAccountId ?? null,
-    row.number,
-  ]);
-
-function pullRequestDiffStatLookupKey(
-  row: PullRequestDiffStatScope,
-  stats: ReadonlyMap<string, unknown>,
-): string {
-  const key = pullRequestDiffStatKey(row);
-  // Older servers omit stat origins. Only unguarded rows may use those legacy counts.
-  return stats.has(key) || row.expectedAccountId !== undefined
-    ? key
-    : pullRequestDiffStatKey({ ...row, host: undefined });
-}
-
-export function hasPullRequestDiffStat(
-  row: PullRequestDiffStatScope,
-  stats: ReadonlyMap<string, unknown>,
-): boolean {
-  return stats.has(pullRequestDiffStatLookupKey(row, stats));
-}
-
-export const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
-  JSON.stringify([environmentId, projectId]);
-
-export interface MergedPullRequestList {
-  readonly viewers: PullRequestViewers;
-  readonly providers: PullRequestListResult["providers"];
-  readonly refinedProjectKeys: ReadonlySet<string>;
-  readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
-  readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
-  readonly truncated: boolean;
-  readonly nextCursors: Readonly<Record<string, PullRequestListCursors>>;
-  readonly truncatedEnvironments: ReadonlyArray<string>;
-}
-
-export function mergePullRequestLists(
-  answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>,
-): MergedPullRequestList | null {
-  if (answers.length === 0) return null;
-  const viewers: Record<string, string> = {};
-  const truncatedEnvironments = new Set<string>();
-  const providers = new Map<string, PullRequestListResult["providers"][number]>();
-  const refinedProjectKeys = new Set<string>();
-  const entries = new Map<string, EnvironmentPullRequestEntry>();
-  const errors: EnvironmentPullRequestError[] = [];
-  const nextCursors: Record<string, PullRequestListCursors> = {};
-  let truncated = false;
-  for (const [environmentId, answer] of answers) {
-    for (const [host, login] of Object.entries(answer.viewers)) {
-      viewers[`${environmentId} ${host}`] = login;
-    }
-    for (const provider of answer.providers) {
-      for (const id of provider.projectIds ?? [])
-        refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
-      const held = providers.get(provider.host);
-      providers.set(
-        provider.host,
-        held === undefined
-          ? provider
-          : {
-              ...(held.configured ? held : provider),
-              projectCount: held.projectCount + provider.projectCount,
-              searchesOnHost: held.searchesOnHost && provider.searchesOnHost,
-              configured: held.configured || provider.configured,
-            },
-      );
-    }
-    for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
-      // The first environment to answer keeps a pull request that several of them read.
-      if (
-        held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
-      ) {
-        entries.set(entry.url, { ...entry, environmentId });
-      }
-    }
-    errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));
-    truncated ||= answer.truncated;
-    if (answer.truncated) truncatedEnvironments.add(environmentId);
-    if (Object.keys(answer.nextCursors).length > 0) {
-      nextCursors[environmentId] = { ...nextCursors[environmentId], ...answer.nextCursors };
-    }
-  }
-  return {
-    viewers,
-    providers: [...providers.values()],
-    refinedProjectKeys,
-    entries: [...entries.values()].toSorted(comparePullRequestsByRecency),
-    errors,
-    truncated,
-    nextCursors,
-    truncatedEnvironments: [...truncatedEnvironments],
-  };
-}
+/** Older servers send counts without a host; those stand for the repository on any host. */
+export const readPullRequestDiffStat = <Stat>(
+  statsByRow: ReadonlyMap<string, Stat>,
+  row: Parameters<typeof pullRequestDiffStatKey>[0],
+) =>
+  statsByRow.get(pullRequestDiffStatKey(row)) ??
+  statsByRow.get(pullRequestDiffStatKey({ ...row, host: undefined }));
 
 /** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
 export function samePullRequestListCursors(
@@ -859,18 +750,6 @@ export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEn
   });
 }
 
-export function comparePullRequestsByRecency(
-  left: PullRequestListEntry,
-  right: PullRequestListEntry,
-) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-  if (measured !== 0) return measured;
-  if (leftUpdated === null || rightUpdated === null) return 0;
-  return rightUpdated - leftUpdated;
-}
-
 function rankByTierThenRecency<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   tier: (entry: Entry) => number,
@@ -953,7 +832,7 @@ export function withDiffStat<
   statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
 ): Entry {
   if (entry.additions !== 0 || entry.deletions !== 0) return entry;
-  const stat = statsByRow.get(pullRequestDiffStatLookupKey(entry, statsByRow));
+  const stat = readPullRequestDiffStat(statsByRow, entry);
   return stat === undefined ? entry : { ...entry, ...stat };
 }
 

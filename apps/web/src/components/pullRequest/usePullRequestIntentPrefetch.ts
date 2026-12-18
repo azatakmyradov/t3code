@@ -10,7 +10,6 @@ interface PullRequestIntentTarget {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly host: string;
-  readonly expectedAccountId?: string | undefined;
   readonly repository: string;
   readonly number: number;
 }

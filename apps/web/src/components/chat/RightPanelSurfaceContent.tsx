@@ -175,17 +175,11 @@ export function RightPanelSurfaceContent(props: {
                 repository: reference.repository,
                 number: reference.number,
                 ...(reference.host ? { host: reference.host } : {}),
-                ...(reference.expectedAccountId === undefined
-                  ? {}
-                  : { expectedAccountId: reference.expectedAccountId }),
               });
             }}
             threadRef={threadRef}
             reference={{
               projectId: surface.projectId as ProjectId,
-              ...(surface.expectedAccountId === undefined
-                ? {}
-                : { expectedAccountId: surface.expectedAccountId }),
               ...(surface.host ? { host: surface.host } : {}),
               repository: surface.repository,
               number: surface.number,
@@ -239,6 +233,7 @@ export function RightPanelSurfaceContent(props: {
               scope: surface.scope,
               key: surface.key,
             }}
+            url={surface.url}
             threadRef={threadRef}
             onSelectPullRequest={(reference) => {
               useRightPanelStore.getState().openPullRequest(threadRef, {

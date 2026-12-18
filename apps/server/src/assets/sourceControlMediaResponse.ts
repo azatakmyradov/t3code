@@ -89,14 +89,13 @@ export const sourceControlMediaResponse = Effect.fn(
   let repository = asset.repository;
   if (repository === undefined) {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-    const identity = yield* identities.resolve(asset.cwd);
+    const identity = yield* identities.resolve(asset.cwd).pipe(Effect.orElseSucceed(() => null));
     if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
       repository = `${identity.owner}/${identity.name}`;
     }
   }
   const response = yield* fetchMedia({
     url: asset.url,
-    cwd: asset.cwd,
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
   });

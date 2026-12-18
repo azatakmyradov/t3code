@@ -10,11 +10,7 @@ import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({ diff: vi.fn() }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
-import {
-  pullRequestParams,
-  usePullRequestDiff,
-  usePullRequestDiffEntry,
-} from "./usePullRequestDiff";
+import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDiff";
 import * as reviewModel from "../review/reviewModel";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 
@@ -276,19 +272,4 @@ it("keeps diff pages from mixing revisions when the connection returns", async (
 
   expect(screen.current.patch).toContain("+after-reconnect");
   expect(screen.current.patch).not.toContain("+before-reconnect");
-});
-
-it("keeps only the pull request a route names", () => {
-  const pullRequest = {
-    environmentId: "environment",
-    projectId: "project",
-    repository: "owner/repo",
-    number: 1,
-    host: "git.example.com",
-    expectedAccountId: "account-1",
-    navigationUrl: "https://git.example.com/owner/repo/pull/1#discussion_r1",
-    navigationId: 2,
-  };
-  const routeParams = { ...pullRequest, commit: "abc1234", path: "src/index.ts" };
-  expect(pullRequestParams(routeParams)).toEqual(pullRequest);
 });

@@ -4,9 +4,11 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 
@@ -34,7 +36,6 @@ import {
   type PullRequestCommit,
   type PullRequestContextMetadata,
   type PullRequestDetailView,
-  type PullRequestListEntry,
   type PullRequestMergeability,
   type PullRequestReaction,
   type PullRequestMergeMethod,
@@ -540,19 +541,20 @@ export function groupPullRequestTimelineConversations(
   events: ReadonlyArray<PullRequestTimelineEvent>,
 ): ReadonlyArray<PullRequestTimelineRow> {
   const rows: PullRequestTimelineRow[] = [];
+  let group: PullRequestTimelineEvent[] | undefined;
   for (const event of events) {
     if (
       (event.kind === "comment" || event.kind === "review") &&
       event.thread === undefined &&
       pullRequestReviewOutcome(event.reviewState) === null
     ) {
-      const last = rows.at(-1);
-      if (last?.kind === "comments") {
-        rows[rows.length - 1] = { kind: "comments", events: [...last.events, event] };
-      } else {
-        rows.push({ kind: "comments", events: [event] });
+      if (!group) {
+        group = [];
+        rows.push({ kind: "comments", events: group });
       }
+      group.push(event);
     } else {
+      group = undefined;
       rows.push({ kind: "event", event });
     }
   }
@@ -794,6 +796,22 @@ function markdownExcerpt(
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        prose.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
@@ -1016,7 +1034,10 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ].toSorted((left, right) => (instant(right.at) || 0) - (instant(left.at) || 0));
+  ]
+    .map((event) => ({ event, timestamp: instant(event.at) || 0 }))
+    .sort((left, right) => right.timestamp - left.timestamp)
+    .map(({ event }) => event);
 }
 
 const FINDING_LIMIT = 20;
@@ -1025,14 +1046,16 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const characters = Array.from(trimmed);
-  let end = 0;
-  for (let units = 0; end < characters.length; end++) {
-    units += characters[end]!.length;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
+  // reads only up to the first excluded code point, so the rest of the body is never expanded.
+  const characters: string[] = [];
+  let units = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    units += character.length;
     if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
-  end = graphemeCutIndex(characters, end);
+  const end = graphemeCutIndex(characters, characters.length - 1);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
@@ -1757,22 +1780,6 @@ export function canDeletePullRequestBranch(
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** A selected account cannot borrow a list row answered for another credential. */
-export function pullRequestListEntryMatchesReference(
-  entry: PullRequestListEntry | null | undefined,
-  reference: PullRequestRef,
-): entry is PullRequestListEntry {
-  return (
-    entry != null &&
-    entry.projectId === reference.projectId &&
-    entry.repository.toLowerCase() === reference.repository.toLowerCase() &&
-    (reference.host === undefined || entry.host.toLowerCase() === reference.host.toLowerCase()) &&
-    (reference.expectedAccountId === undefined ||
-      entry.expectedAccountId === reference.expectedAccountId) &&
-    entry.number === reference.number
-  );
-}
-
 export function resolvePullRequestReferenceHost(
   reference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
@@ -1783,7 +1790,6 @@ export function resolvePullRequestReferenceHost(
 }
 
 interface PullRequestDetailSnapshotRef {
-  readonly expectedAccountId?: string | undefined;
   readonly host?: string | undefined;
   readonly projectId: string;
   readonly repository: string;
@@ -1794,11 +1800,9 @@ const pullRequestDetailSnapshotKey = (
   environmentId: string,
   reference: PullRequestDetailSnapshotRef,
 ) =>
-  reference.expectedAccountId !== undefined
-    ? `t3.pullRequests.detail:account:${JSON.stringify([environmentId, reference.projectId, reference.host?.toLowerCase() ?? null, reference.expectedAccountId, reference.repository.toLowerCase(), reference.number])}`
-    : reference.host
-      ? `t3.pullRequests.detail:${JSON.stringify([environmentId, reference.projectId, reference.host.toLowerCase(), reference.repository.toLowerCase(), reference.number])}`
-      : `t3.pullRequests.detail:${environmentId}:${reference.projectId}:${reference.repository}#${reference.number}`;
+  reference.host
+    ? `t3.pullRequests.detail:${JSON.stringify([environmentId, reference.projectId, reference.host.toLowerCase(), reference.repository.toLowerCase(), reference.number])}`
+    : `t3.pullRequests.detail:${environmentId}:${reference.projectId}:${reference.repository}#${reference.number}`;
 
 const decodeDetailSnapshot = Schema.decodeUnknownOption(PullRequestDetail);
 
@@ -1879,15 +1883,13 @@ export function resolveDisplayedPullRequestDetail(input: {
     : null;
 }
 
-export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
-
-export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
-  return tab !== "guide";
+export function pullRequestTabUsesActivity(tab: PullRequestDetailTab): boolean {
+  return tab !== "guide" && tab !== "artifacts";
 }
 
 export function shouldLoadPullRequestActivity(input: {
-  readonly activeTab: PullRequestActivityTab;
-  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activeTab: PullRequestDetailTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestDetailTab> | null;
   readonly activityIntent?: boolean;
   readonly backgroundThread?: boolean;
   readonly hasTimelineReveal?: boolean;

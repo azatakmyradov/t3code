@@ -23,7 +23,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { scopedPullRequestListKey, type EnvironmentPullRequestListEntry } from "./pullRequestList";
 import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
-import { pullRequestListParams, pullRequestTarget } from "./pullRequestTarget";
+import { pullRequestTarget } from "./usePullRequestDiff";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useOpenWorkspaceDetail } from "../layout/useOpenWorkspaceDetail";
 
@@ -54,7 +54,14 @@ export function usePullRequestListActions(
   const run = useAtomCommand(composerPullRequests.runAction, { reportFailure: false });
   const pending = useRef(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const params = pullRequestListParams;
+  const params = (entry: EnvironmentPullRequestListEntry) => ({
+    environmentId: String(entry.environmentId),
+    projectId: String(entry.projectId),
+    host: entry.host,
+    repository: entry.repository,
+    number: entry.number,
+    initialSummary: entry,
+  });
   const perform = async (
     entry: EnvironmentPullRequestListEntry,
     action: PullRequestAction | "request-review",

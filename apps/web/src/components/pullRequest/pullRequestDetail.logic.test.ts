@@ -33,7 +33,6 @@ import {
   pullRequestConversationItems,
   appendHandoff,
   pullRequestPanelContext,
-  pullRequestListEntryMatchesReference,
   threadPullRequestPanelTarget,
   visibleBody,
   latestPullRequestReviewOutcomes,
@@ -174,6 +173,19 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
+  it("keeps source order at equal instants with different UTC offsets", () => {
+    const commit = TIMELINE_SOURCE.commits[0]!;
+    const events = buildPullRequestTimeline({
+      ...TIMELINE_SOURCE,
+      comments: [],
+      commits: [
+        { ...commit, oid: "a", committedDate: "2026-07-02T03:00:00+03:00" },
+        { ...commit, oid: "b", committedDate: "2026-07-02T00:00:00Z" },
+        { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
+      ],
+    });
+    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
+  });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -1000,40 +1012,6 @@ describe("cached pull request detail", () => {
     };
   };
 
-  it("does not hydrate another account or an unguarded legacy snapshot after an account switch", () => {
-    const storage = makeStorage();
-    const accountA = { ...reference, host: "github.com", expectedAccountId: "account-a" };
-    const accountB = { ...accountA, expectedAccountId: "account-b" };
-    writePullRequestDetailSnapshot(storage, "env-1", reference, detail({ title: "Legacy" }));
-    expect(readPullRequestDetailSnapshot(storage, "env-1", accountA)).toBeNull();
-    writePullRequestDetailSnapshot(storage, "env-1", accountA, detail({ title: "Account A" }));
-    expect(readPullRequestDetailSnapshot(storage, "env-1", accountB)).toBeNull();
-    writePullRequestDetailSnapshot(storage, "env-1", accountB, detail({ title: "Account B" }));
-    expect(readPullRequestDetailSnapshot(storage, "env-1", accountA)?.title).toBe("Account A");
-    expect(readPullRequestDetailSnapshot(storage, "env-1", accountB)?.title).toBe("Account B");
-    expect(readPullRequestDetailSnapshot(storage, "env-1", reference)?.title).toBe("Legacy");
-  });
-
-  it("only seeds a pinned detail from the matching account's list entry", () => {
-    const accountA = { ...reference, host: "github.com", expectedAccountId: "account-a" };
-    const row = {
-      ...detail(),
-      ...accountA,
-      viewer: "same-login",
-      viewerReviewRequested: false,
-      reviewDecision: undefined,
-      labels: [],
-    };
-    expect(pullRequestListEntryMatchesReference(row, accountA)).toBe(true);
-    expect(
-      pullRequestListEntryMatchesReference(row, { ...accountA, expectedAccountId: "account-b" }),
-    ).toBe(false);
-    expect(pullRequestListEntryMatchesReference(row, reference)).toBe(true);
-    expect(
-      pullRequestListEntryMatchesReference({ ...row, expectedAccountId: undefined }, accountA),
-    ).toBe(false);
-  });
-
   it("keeps only the 20 most recently saved pull requests", () => {
     const storage = makeStorage();
     const numbered = (number: number) => ({ ...reference, number });
@@ -1144,8 +1122,9 @@ describe("samePullRequestReadExceptStamps", () => {
 });
 
 describe("shouldLoadPullRequestActivity", () => {
-  it("defers activity while viewing only the guide tab", () => {
+  it("defers activity for tabs that do not use the conversation", () => {
     expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(shouldLoadPullRequestActivity({ activeTab: "artifacts" })).toBe(false);
     expect(
       shouldLoadPullRequestActivity({
         activeTab: "guide",

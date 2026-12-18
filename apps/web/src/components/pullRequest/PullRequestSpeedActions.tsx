@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import type { PullRequestAction, PullRequestSummary } from "@t3tools/contracts";
 import { msg, useGT, useMessages, select } from "gt-react";
 import { createContext, use, type ReactNode } from "react";
@@ -11,7 +12,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { resolvePullRequestMergeMethod } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { pullRequestQuickActions, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import { pullRequestQuickActions } from "./pullRequestList.logic";
 import {
   usePullRequestActionRunner,
   usePullRequestDefaultMergeMethodResolver,
@@ -22,14 +23,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type PullRequestSpeedActionEntry = Pick<
   EnvironmentPullRequestEntry,
-  | "environmentId"
-  | "projectId"
-  | "host"
-  | "expectedAccountId"
-  | "repository"
-  | "number"
-  | "state"
-  | "isDraft"
+  "environmentId" | "projectId" | "host" | "repository" | "number" | "state" | "isDraft"
 > & { readonly stack?: object | undefined };
 
 export interface PullRequestSpeedActionResult<Entry = EnvironmentPullRequestEntry> {
@@ -67,9 +61,6 @@ export function PullRequestSpeedActions<Entry extends PullRequestSpeedActionEntr
   const reference = {
     projectId: entry.projectId,
     host: entry.host,
-    ...(entry.expectedAccountId === undefined
-      ? {}
-      : { expectedAccountId: entry.expectedAccountId }),
     repository: entry.repository,
     number: entry.number,
   };

@@ -1,4 +1,5 @@
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
+import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
 import { Fragment, useDeferredValue, type RefCallback } from "react";
@@ -8,7 +9,6 @@ import { Separator } from "../ui/separator";
 import {
   pullRequestEntryKey,
   scorePullRequestMatch,
-  type EnvironmentPullRequestEntry,
   type PullRequestGroup,
 } from "./pullRequestList.logic";
 import { PullRequestRow, type PullRequestRowTarget } from "./PullRequestRow";
@@ -77,8 +77,6 @@ export function PullRequestListGroups({
   query: string;
   selected: {
     readonly environmentId: string | undefined;
-    readonly projectId: string;
-    readonly expectedAccountId: string | undefined;
     readonly repository: string;
     readonly host: string | undefined;
     readonly number: number;
@@ -127,9 +125,6 @@ export function PullRequestListGroups({
                     }
                     selected={
                       selected?.environmentId === entry.environmentId &&
-                      selected.projectId === entry.projectId &&
-                      (selected.expectedAccountId === undefined ||
-                        selected.expectedAccountId === entry.expectedAccountId) &&
                       selected.repository === entry.repository &&
                       selected.host?.toLowerCase() === entry.host.toLowerCase() &&
                       selected.number === entry.number

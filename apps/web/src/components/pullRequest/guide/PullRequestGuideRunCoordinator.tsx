@@ -108,9 +108,6 @@ function watchGuideRun(
           number: watch.reference.number,
           selectedProjectId: watch.reference.projectId,
           selectedEnvironmentId: watch.environmentId,
-          ...(watch.reference.expectedAccountId === undefined
-            ? {}
-            : { selectedAccountId: watch.reference.expectedAccountId }),
           ...(watch.reference.host === undefined ? {} : { selectedHost: watch.reference.host }),
         },
       });

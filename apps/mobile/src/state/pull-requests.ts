@@ -13,8 +13,12 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { observePullRequestSummary } from "./pull-request-observations";
 import {
+  EMPTY_PULL_REQUEST_STATS_CACHE,
   pullRequestListHead,
+  withAnsweredPullRequestStats,
+  withListedPullRequests,
   type PullRequestListPages,
+  type PullRequestStatsCache,
 } from "../features/pull-requests/pullRequestList";
 
 export const pullRequestListPagesKey = (target: {
@@ -34,19 +38,25 @@ export const pullRequestListPagesFamily = Atom.family((key: string) => {
   return atom;
 });
 
-import {
-  EMPTY_PULL_REQUEST_LIST_STATS,
-  recordListedPullRequests,
-} from "../features/pull-requests/pullRequestListStats";
-
+/** Diff stats each environment has answered so far, so rows keep them when they scroll away. */
 export const pullRequestListStatsFamily = Atom.family((_environmentId: string) =>
-  Atom.make(EMPTY_PULL_REQUEST_LIST_STATS).pipe(Atom.setIdleTTL(5 * 60_000)),
+  Atom.make<PullRequestStatsCache>(EMPTY_PULL_REQUEST_STATS_CACHE).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  ),
 );
 
 export const filesViewedReadsKey = (target: {
   readonly environmentId: EnvironmentId;
   readonly input: PullRequestRef;
-}) => JSON.stringify([target.environmentId, target.input]);
+}) =>
+  // Field by field: the query hands its answer handler a normalized reference, not the caller's.
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host ?? null,
+    target.input.repository,
+    target.input.number,
+  ]);
 
 /** Completed server reads of each viewed-files query; unchanged answers are structurally shared. */
 export const filesViewedReadsFamily = Atom.family((_key: string) =>
@@ -119,10 +129,7 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   list: (target, value, registry) =>
     Effect.sync(() => {
       const statsAtom = pullRequestListStatsFamily(target.environmentId);
-      const { cache, refresh } = recordListedPullRequests(
-        registry.get(statsAtom),
-        value.entries.map((entry) => ({ ...entry, environmentId: target.environmentId })),
-      );
+      const { cache, refresh } = withListedPullRequests(registry.get(statsAtom), value.entries);
       registry.set(statsAtom, cache);
       for (const input of refresh)
         registry.refresh(
@@ -133,6 +140,12 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
           pullRequestListHead(previous, value),
         );
     }),
+  listStats: (target, value, registry) =>
+    Effect.sync(() =>
+      registry.update(pullRequestListStatsFamily(target.environmentId), (previous) =>
+        withAnsweredPullRequestStats(previous, target.input, value.stats),
+      ),
+    ),
 });
 export const pullRequestStackAtom = createPullRequestStackAtomFamily(
   connectionAtomRuntime,

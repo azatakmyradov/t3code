@@ -36,7 +36,7 @@ const RIGHT_PANEL_KINDS = [
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
-export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
+export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "artifacts";
 
 export type FileTabMode = "preview" | "kept";
 
@@ -84,7 +84,6 @@ export type RightPanelSurface =
       environmentId?: string;
       projectId: string;
       host?: string;
-      expectedAccountId?: string | undefined;
       repository: string;
       number: number;
       url?: string;
@@ -237,6 +236,8 @@ interface RightPanelStoreState {
     tabMode?: FileTabMode,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
+  settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -252,7 +253,6 @@ interface RightPanelStoreState {
       environmentId?: string;
       projectId: string;
       host?: string;
-      expectedAccountId?: string | undefined;
       repository: string;
       number: number;
       url?: string;
@@ -425,18 +425,13 @@ export function pullRequestSurfaceId(target: {
   environmentId?: string;
   projectId: string;
   host?: string;
-  expectedAccountId?: string | undefined;
   repository: string;
   number: number;
 }): PullRequestSurface["id"] {
   const scope =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
   const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
-  const account =
-    target.expectedAccountId === undefined
-      ? ""
-      : `:account:${encodeURIComponent(target.expectedAccountId)}`;
-  return `pull-request:${scope}${encodeURIComponent(target.projectId)}:${host}${encodeURIComponent(target.repository)}:${target.number}${account}`;
+  return `pull-request:${scope}${encodeURIComponent(target.projectId)}:${host}${encodeURIComponent(target.repository)}:${target.number}`;
 }
 
 export type IssueSurface = Extract<RightPanelSurface, { kind: "issue" }>;
@@ -490,7 +485,6 @@ export function pullRequestSurface(target: {
   environmentId?: string;
   projectId: string;
   host?: string;
-  expectedAccountId?: string | undefined;
   repository: string;
   number: number;
   url?: string;
@@ -502,9 +496,6 @@ export function pullRequestSurface(target: {
     ...(target.environmentId === undefined ? {} : { environmentId: target.environmentId }),
     projectId: target.projectId,
     ...(typeof target.host === "string" ? { host: target.host.toLowerCase() } : {}),
-    ...(typeof target.expectedAccountId === "string"
-      ? { expectedAccountId: target.expectedAccountId }
-      : {}),
     repository: target.repository,
     number: target.number,
     ...(typeof target.url === "string" ? { url: target.url } : {}),
@@ -1379,6 +1370,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === existing.id ? kept : surface,
+            ),
+          }));
+        }),
+      settleFileReveal: (ref, requestedPath, revealRequestId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface): surface is FileSurface =>
+              surface.id === surfaceId && surface.kind === "file",
+          );
+          if (
+            !existing ||
+            existing.revealLine === null ||
+            existing.revealRequestId !== revealRequestId
+          ) {
+            return state;
+          }
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === existing.id ? { ...existing, revealLine: null } : surface,
             ),
           }));
         }),

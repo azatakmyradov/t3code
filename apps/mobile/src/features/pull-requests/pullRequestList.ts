@@ -10,9 +10,11 @@ import {
 import {
   ProjectId,
   type EnvironmentId,
+  type PullRequestDiffStat,
   type PullRequestListEntry,
   type PullRequestListInput,
   type PullRequestListResult,
+  type PullRequestListStatsInput,
 } from "@t3tools/contracts";
 import { mSource, msg, plural, part } from "gt-react-native";
 import { compareTimestamps } from "../../lib/time";
@@ -44,6 +46,116 @@ export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
 export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry) =>
   `${entry.environmentId}:${pullRequestListKey(entry)}`;
 
+export const pullRequestStatKey = (
+  row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
+) =>
+  `${row.projectId}:${row.host?.toLowerCase() ?? ""}:${row.repository.toLowerCase()}:${row.number}`;
+
+/** Older servers send counts without a host; those stand for the repository on any host. */
+export const readPullRequestStat = <Stat>(
+  stats: ReadonlyMap<string, Stat>,
+  row: Parameters<typeof pullRequestStatKey>[0],
+  prefix = "",
+) =>
+  stats.get(prefix + pullRequestStatKey(row)) ??
+  stats.get(prefix + pullRequestStatKey({ ...row, host: undefined }));
+
+/**
+ * Diff stats an environment has answered, the stats query that answered each, and each row's
+ * `updatedAt` as its list last answered it.
+ */
+export interface PullRequestStatsCache {
+  readonly stats: ReadonlyMap<string, PullRequestDiffStat>;
+  readonly answeredBy: ReadonlyMap<string, PullRequestListStatsInput>;
+  readonly updatedAt: ReadonlyMap<string, string>;
+}
+
+export const EMPTY_PULL_REQUEST_STATS_CACHE: PullRequestStatsCache = {
+  stats: new Map(),
+  answeredBy: new Map(),
+  updatedAt: new Map(),
+};
+
+/**
+ * Records the rows a list answered. Stats carry no head, so a row whose `updatedAt` moved (a push,
+ * among other changes) drops its cached stat, and the stats queries that answered it are returned
+ * to refresh: one can still be fresh and would otherwise answer the row's next read with the old
+ * counts.
+ */
+export function withListedPullRequests(
+  cache: PullRequestStatsCache,
+  entries: readonly Pick<
+    PullRequestListEntry,
+    "projectId" | "host" | "repository" | "number" | "updatedAt"
+  >[],
+): {
+  readonly cache: PullRequestStatsCache;
+  readonly refresh: readonly PullRequestListStatsInput[];
+} {
+  const moved = entries.filter(
+    (entry) => cache.updatedAt.get(pullRequestStatKey(entry)) !== entry.updatedAt,
+  );
+  if (!moved.length) return { cache, refresh: [] };
+  const stats = new Map(cache.stats);
+  const answeredBy = new Map(cache.answeredBy);
+  const updatedAt = new Map(cache.updatedAt);
+  const refresh = new Set<PullRequestListStatsInput>();
+  for (const entry of moved) {
+    const key = pullRequestStatKey(entry);
+    const legacy = pullRequestStatKey({ ...entry, host: undefined });
+    const query = readPullRequestStat(answeredBy, entry);
+    if (query) refresh.add(query);
+    stats.delete(key);
+    stats.delete(legacy);
+    answeredBy.delete(key);
+    answeredBy.delete(legacy);
+    updatedAt.set(key, entry.updatedAt);
+  }
+  return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
+}
+
+export function withAnsweredPullRequestStats(
+  cache: PullRequestStatsCache,
+  input: PullRequestListStatsInput,
+  answered: readonly PullRequestDiffStat[],
+): PullRequestStatsCache {
+  const stats = new Map(cache.stats);
+  const answeredBy = new Map(cache.answeredBy);
+  for (const row of answered) {
+    stats.set(pullRequestStatKey(row), row);
+    answeredBy.set(pullRequestStatKey(row), input);
+  }
+  return { ...cache, stats, answeredBy };
+}
+
+/**
+ * Fills rows that have no diff stat yet from the stats answers on screen. Returns `entries`
+ * itself when no row changes, so the list keeps its identity across renders.
+ */
+export function withShownPullRequestStats(
+  entries: readonly EnvironmentPullRequestListEntry[],
+  answers: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly stats: readonly PullRequestDiffStat[];
+  }[],
+): readonly EnvironmentPullRequestListEntry[] {
+  const shown = new Map(
+    answers.flatMap(({ environmentId, stats }) =>
+      stats.map((row) => [`${environmentId}:${pullRequestStatKey(row)}`, row] as const),
+    ),
+  );
+  if (!shown.size) return entries;
+  let changed = false;
+  const next = entries.map((entry) => {
+    const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
+    if (!stat || entry.additions + entry.deletions !== 0) return entry;
+    if (stat.additions + stat.deletions === 0) return entry;
+    changed = true;
+    return { ...entry, additions: stat.additions, deletions: stat.deletions };
+  });
+  return changed ? next : entries;
+}
+
 export function mergeEnvironmentPullRequestPages(
   sources: readonly { environmentId: EnvironmentId; pages: PullRequestListPages }[],
 ) {
@@ -72,13 +184,9 @@ export function mergePullRequestListEntries(
   previous: readonly PullRequestListEntry[],
   incoming: readonly PullRequestListEntry[],
 ) {
-  // A refreshed workspace row replaces its old account snapshot, while the render/selection
-  // key still changes with the account so retained row actions cannot target the old identity.
-  const keyFor = (entry: PullRequestListEntry) =>
-    pullRequestListKey({ ...entry, expectedAccountId: undefined });
-  const entries = new Map(previous.map((entry) => [keyFor(entry), entry]));
+  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
   for (const entry of incoming) {
-    const key = keyFor(entry);
+    const key = pullRequestListKey(entry);
     const held = entries.get(key);
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }

@@ -3,11 +3,14 @@ import type {
   PullRequestListFilters,
   PullRequestListResult,
 } from "@t3tools/contracts";
+import {
+  comparePullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 
 import type { PullRequestTabStatusSeed } from "~/components/RightPanelTabs";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import {
-  comparePullRequestsByRecency,
   filterPullRequestsByInvolvement,
   groupPullRequestsByInvolvement,
   matchesPullRequestFilters,
@@ -16,32 +19,11 @@ import {
   pullRequestEntryKey,
   pullRequestEntryViewer,
   rankPullRequestMatches,
-  type EnvironmentPullRequestEntry,
   type PullRequestPartitionsSnapshot,
 } from "./pullRequestList.logic";
 
 export const pullRequestListEntryId = (target: Parameters<typeof pullRequestSurfaceId>[0]) =>
   pullRequestSurfaceId({ ...target, repository: target.repository.toLowerCase() });
-
-/** A panel opened from a thread link may lack the account its row carries. */
-export function findPullRequestListEntry<E extends Parameters<typeof pullRequestSurfaceId>[0]>(
-  entries: ReadonlyMap<string, E>,
-  target: Parameters<typeof pullRequestSurfaceId>[0],
-): E | undefined {
-  const id = pullRequestListEntryId(target);
-  const exact = entries.get(id);
-  if (exact !== undefined || target.expectedAccountId !== undefined) return exact;
-  return [...entries.values()].find(
-    (entry) =>
-      pullRequestListEntryId({
-        projectId: entry.projectId,
-        repository: entry.repository,
-        number: entry.number,
-        ...(entry.environmentId === undefined ? {} : { environmentId: entry.environmentId }),
-        ...(entry.host === undefined ? {} : { host: entry.host }),
-      }) === id,
-  );
-}
 
 /** The held rows narrowed to what the reader asked for, in the groups the list shows. */
 export function pullRequestGroups({

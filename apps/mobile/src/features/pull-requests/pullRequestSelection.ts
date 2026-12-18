@@ -1,4 +1,3 @@
-import { ProjectId } from "@t3tools/contracts";
 import type { NavigationState } from "@react-navigation/native";
 import { pullRequestListKey } from "./pullRequestList";
 
@@ -12,24 +11,18 @@ export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "
     if (
       params &&
       "environmentId" in params &&
-      "projectId" in params &&
       "host" in params &&
       "repository" in params &&
       "number" in params &&
       typeof params.environmentId === "string" &&
-      typeof params.projectId === "string" &&
       typeof params.host === "string" &&
       typeof params.repository === "string" &&
       typeof params.number === "number"
     ) {
       return `${params.environmentId}:${pullRequestListKey({
-        projectId: ProjectId.make(params.projectId),
         host: params.host,
         repository: params.repository,
         number: params.number,
-        ...("expectedAccountId" in params && typeof params.expectedAccountId === "string"
-          ? { expectedAccountId: params.expectedAccountId }
-          : {}),
       })}`;
     }
     if (route.name === "PullRequest") return null;

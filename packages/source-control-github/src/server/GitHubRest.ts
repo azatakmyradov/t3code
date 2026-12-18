@@ -28,7 +28,6 @@ export interface GitHubRestResponse {
 }
 
 export interface GitHubRestInput {
-  readonly credentialContext?: GitHubCredentials.GitHubCredentialContext | undefined;
   readonly host: string;
   readonly operation: string;
   readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -54,6 +53,7 @@ export class GitHubRest extends Context.Service<
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
+    readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
   }
 >()("@t3tools/source-control-github/server/GitHubRest") {}
 
@@ -120,7 +120,6 @@ export const make = Effect.gen(function* () {
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
   const send = Effect.fn("GitHubRest.send")(function* (input: {
-    readonly credentialContext?: GitHubCredentials.GitHubCredentialContext | undefined;
     readonly host: string;
     readonly operation: string;
     readonly request: HttpClientRequest.HttpClientRequest;
@@ -140,7 +139,6 @@ export const make = Effect.gen(function* () {
     return yield* policy.request(
       {
         host,
-        credentialContext: input.credentialContext,
         operation: input.operation,
         // All current paths spend `core`; search would need a different resource.
         resource: "core",
@@ -209,7 +207,6 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((interactive) =>
         send({
           host: input.host,
-          credentialContext: input.credentialContext,
           operation: input.operation,
           request,
           maxResponseBytes: input.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
@@ -226,6 +223,7 @@ export const make = Effect.gen(function* () {
     rest,
     credential: policy.credential,
     appCredential: policy.appCredential,
+    withRepositoryAccount: policy.withRepositoryAccount,
   });
 });
 

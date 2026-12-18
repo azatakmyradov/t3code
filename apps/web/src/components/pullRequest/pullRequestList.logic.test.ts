@@ -1,5 +1,8 @@
-import { rememberPullRequestListAnswer, restorePullRequestList } from "../../state/pullRequests";
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  mergePullRequestLists,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import type {
   EnvironmentId,
   ProjectId,
@@ -15,32 +18,21 @@ import {
   findProjectForRepository,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
-  mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
-  pullRequestEntryViewer,
   groupPullRequestsByInvolvement,
-  hasPullRequestDiffStat,
   pullRequestStatsBatches,
   pullRequestStatsKeysToRequest,
-  pullRequestStatsRequestBatches,
   mergePullRequestDiffStats,
-  reusePullRequestEntries,
-  withDiffStat,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  type EnvironmentPullRequestEntry,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
-import {
-  findPullRequestListEntry,
-  pullRequestGroups,
-  pullRequestListEntryId,
-} from "./pullRequestListGroups.logic";
+import { pullRequestGroups } from "./pullRequestListGroups.logic";
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 
@@ -73,73 +65,6 @@ function entry(
 }
 
 describe("visible pull request line-count targets", () => {
-  it("requests fresh counts after the same project's account changes, without reusing in-flight or cached counts", () => {
-    const accountA = entry({
-      number: 7,
-      viewer: "same-login",
-      expectedAccountId: "account-a",
-      additions: 0,
-      deletions: 0,
-    });
-    const accountB = { ...accountA, expectedAccountId: "account-b" };
-    const keyA = pullRequestEntryKey(accountA);
-    const keyB = pullRequestEntryKey(accountB);
-    const active = pullRequestStatsBatches(new Map([[keyA, accountA]]), new Set([keyA]));
-    const cached = mergePullRequestDiffStats(new Map(), [
-      { ...accountA, additions: 42, deletions: 3 },
-    ]);
-    const next = pullRequestStatsRequestBatches({
-      entriesByKey: new Map([[keyB, accountB]]),
-      candidateKeys: new Set([keyB]),
-      policy: "visible",
-      activeBatches: active,
-      statsByRow: cached,
-    });
-
-    expect(keyB).not.toBe(keyA);
-    expect(next[0]?.input.refs).toEqual([
-      {
-        projectId: accountB.projectId,
-        host: accountB.host,
-        expectedAccountId: "account-b",
-        repository: accountB.repository,
-        number: 7,
-      },
-    ]);
-    expect(hasPullRequestDiffStat(accountB, cached)).toBe(false);
-    expect(withDiffStat(accountB, cached)).toBe(accountB);
-    expect(withDiffStat(accountA, cached)).toMatchObject({ additions: 42, deletions: 3 });
-    const answered = mergePullRequestDiffStats(cached, [
-      { ...accountB, additions: 8, deletions: 1 },
-    ]);
-    expect(withDiffStat(accountB, answered)).toMatchObject({ additions: 8, deletions: 1 });
-    expect(withDiffStat(accountA, answered)).toMatchObject({ additions: 42, deletions: 3 });
-    expect(reusePullRequestEntries([accountA], [accountB], pullRequestEntryKey)[0]).toBe(accountB);
-  });
-
-  it("keeps host-scoped counts separate and only gives legacy counts to unguarded rows", () => {
-    const publicRow = entry({ number: 7, additions: 0, deletions: 0 });
-    const enterpriseRow = { ...publicRow, host: "github.example.com" };
-    const scoped = mergePullRequestDiffStats(new Map(), [{ ...publicRow, additions: 12 }]);
-    expect(withDiffStat(enterpriseRow, scoped)).toBe(enterpriseRow);
-    expect(withDiffStat({ ...publicRow, host: "GITHUB.COM" }, scoped).additions).toBe(12);
-    const legacy = mergePullRequestDiffStats(new Map(), [
-      {
-        environmentId: publicRow.environmentId,
-        projectId: publicRow.projectId,
-        repository: publicRow.repository,
-        number: 7,
-        additions: 20,
-        deletions: 1,
-      },
-    ]);
-    expect(withDiffStat(publicRow, legacy).additions).toBe(20);
-    const guarded = { ...publicRow, expectedAccountId: "account-a" };
-    expect(withDiffStat(guarded, legacy)).toBe(guarded);
-    expect(withDiffStat(guarded, scoped)).toBe(guarded);
-    expect(hasPullRequestDiffStat(guarded, legacy)).toBe(false);
-  });
-
   it("does not request a row again after its received batch is pruned", () => {
     const entries = [
       entry({ additions: 0, deletions: 0, number: 1 }),
@@ -173,23 +98,6 @@ describe("visible pull request line-count targets", () => {
 });
 
 describe("matchesPullRequestFilters", () => {
-  it("resolves author:me with the row's account before the legacy viewer", () => {
-    const mine = entry({
-      number: 36,
-      viewer: "Hubot",
-      author: { login: "hubot", name: null, avatarUrl: null },
-    });
-    const theirs = entry({
-      number: 37,
-      viewer: "Hubot",
-      author: { login: "Bilal", name: null, avatarUrl: null },
-    });
-
-    expect(matchesPullRequestFilters(mine, { author: "me" })).toBe(true);
-    expect(matchesPullRequestFilters(mine, { author: "@me" }, "Bilal")).toBe(true);
-    expect(matchesPullRequestFilters(theirs, { author: "me" }, "Bilal")).toBe(false);
-  });
-
   it.each([["passing", [1, 4]]] as const)(
     "narrows rows by checks:%s and keeps unknown check state",
     (checks, kept) => {
@@ -461,112 +369,24 @@ describe('who "I" am, per server', () => {
     ).toEqual([1]);
   });
 
-  it("keeps repository accounts separate on one server and host through merging and reload", () => {
-    const merged = mergePullRequestLists([
+  it("files each row under the account it was read as, two on one host", () => {
+    const groups = groupPullRequestsByInvolvement(
       [
-        ENV_1,
-        answer({ "github.com": "Bilal" }, [
-          entry({ number: 1, viewer: "Bilal", author: byBilal }),
-          entry({
-            number: 2,
-            projectId: "project-2" as ProjectId,
-            repository: "octocat/work",
-            viewer: "Octocat",
-            author: { login: "octocat", name: null, avatarUrl: null },
-          }),
-          entry({
-            number: 3,
-            projectId: "project-2" as ProjectId,
-            repository: "octocat/work",
-            viewer: "Octocat",
-            author: byBilal,
-            viewerReviewRequested: true,
-          }),
-        ]),
+        entry({
+          number: 1,
+          repository: "company/api",
+          viewer: "work-login",
+          author: { login: "work-login", name: null, avatarUrl: null },
+        }),
+        entry({ number: 2, author: byBilal }),
+        entry({ number: 3, repository: "company/web", viewer: "work-login", author: byBilal }),
       ],
-    ])!;
-    const held = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => held.get(key) ?? null,
-      setItem: (key: string, value: string) => void held.set(key, value),
-    };
-    const answerStorage = {
-      ...storage,
-      removeItem: (key: string) => void held.delete(key),
-      key: (index: number) => [...held.keys()][index] ?? null,
-      get length() {
-        return held.size;
-      },
-    };
-    const target = { environmentId: ENV_1, input: { state: "open" as const } };
-    rememberPullRequestListAnswer(answerStorage, target, {
-      ...merged,
-      viewers: { "github.com": "Bilal" },
-      errors: [],
-      nextCursors: {},
-    });
-    const restored = restorePullRequestList(answerStorage, [target])!;
-    expect(restored).not.toBeNull();
-
-    for (const { entries, viewers } of [merged, restored]) {
-      expect(entries.map((row) => pullRequestEntryViewer(row, viewers))).toEqual([
-        "bilal",
-        "octocat",
-        "octocat",
-      ]);
-      expect(
-        filterPullRequestsByInvolvement(entries, viewers, "authored").map((row) => row.number),
-      ).toEqual([1, 2]);
-      expect(
-        filterPullRequestsByInvolvement(entries, viewers, "reviewing").map((row) => row.number),
-      ).toEqual([3]);
-      expect(
-        groupPullRequestsByInvolvement(entries, viewers).map((group) => [
-          group.key,
-          group.entries.map((row) => row.number),
-        ]),
-      ).toEqual([
-        ["authored", [1, 2]],
-        ["reviewRequested", [3]],
-      ]);
-      expect(
-        entries
-          .filter((row) =>
-            matchesPullRequestFilters(row, { author: "me" }, pullRequestEntryViewer(row, viewers)),
-          )
-          .map((row) => row.number),
-      ).toEqual([1, 2]);
-    }
-  });
-
-  it("does not let another workspace replace the same pull request's account or priority group", () => {
-    const mine = entry({ number: 1, viewer: "Bilal", author: byBilal });
-    const reviewing = entry({
-      number: 1,
-      projectId: "project-2" as ProjectId,
-      viewer: "Octocat",
-      author: byBilal,
-      viewerReviewRequested: true,
-    });
-    const entries = [mine, reviewing];
-    const entriesByKey = new Map(entries.map((row) => [pullRequestEntryKey(row), row]));
-
-    expect(entriesByKey.size).toBe(2);
-    expect(partitionPullRequestsWithPriority(entries, [mine], [reviewing])).toEqual([
-      { key: "authored", label: "Authored", entries: [mine] },
-      { key: "reviewRequested", label: "Review requested", entries: [reviewing] },
-    ]);
+      VIEWERS,
+    );
+    // The host's viewer is the personal login; the company's rows name their own.
     expect(
-      pullRequestStatsBatches(entriesByKey, new Set(entriesByKey.keys()))[0]?.input.refs,
-    ).toEqual([
-      { projectId: mine.projectId, host: mine.host, repository: mine.repository, number: 1 },
-      {
-        projectId: reviewing.projectId,
-        host: reviewing.host,
-        repository: reviewing.repository,
-        number: 1,
-      },
-    ]);
+      groups.find((group) => group.key === "authored")?.entries.map((row) => row.number),
+    ).toEqual([1, 2]);
   });
 });
 
@@ -784,34 +604,5 @@ describe("filter picker choices", () => {
     const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
 
     expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
-  });
-});
-
-describe("findPullRequestListEntry", () => {
-  const row = {
-    environmentId: "env-1",
-    projectId: "project-1",
-    host: "github.com",
-    expectedAccountId: "account-a",
-    repository: "Acme/Web",
-    number: 7,
-  };
-  const rows = new Map([[pullRequestListEntryId(row), row]]);
-
-  it("finds a row for a panel opened without an account", () => {
-    expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: undefined })).toBe(row);
-  });
-
-  it("does not match a link without a host to a row on some host", () => {
-    const { host: _host, ...hostless } = row;
-    expect(findPullRequestListEntry(rows, { ...hostless, expectedAccountId: undefined })).toBe(
-      undefined,
-    );
-  });
-
-  it("does not hand one account's row to another account's panel", () => {
-    expect(findPullRequestListEntry(rows, { ...row, expectedAccountId: "account-b" })).toBe(
-      undefined,
-    );
   });
 });

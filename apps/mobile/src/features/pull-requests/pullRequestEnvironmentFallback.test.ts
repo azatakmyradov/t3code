@@ -38,28 +38,6 @@ describe("pullRequestFallbackEnvironment", () => {
     ).toEqual({ environmentId: "server", projectId: "t3-copy" });
   });
 
-  it("keeps an account-pinned route on its original workspace while offline", () => {
-    expect(
-      pullRequestFallbackEnvironment({ ...target, expectedAccountId: "101" }, projects, [
-        environment("server"),
-      ]),
-    ).toBe(null);
-  });
-
-  it("keeps a selected list row on its original workspace even without an account id", () => {
-    const initialSummary = {
-      projectId: target.projectId,
-      host: target.host,
-      repository: target.repository,
-      number: 1,
-    } as NonNullable<Parameters<typeof pullRequestFallbackEnvironment>[0]["initialSummary"]>;
-    expect(
-      pullRequestFallbackEnvironment({ ...target, initialSummary }, projects, [
-        environment("server"),
-      ]),
-    ).toBe(null);
-  });
-
   it("stays put while the original is connected or nothing else holds the repository", () => {
     expect(
       pullRequestFallbackEnvironment(target, projects, [
