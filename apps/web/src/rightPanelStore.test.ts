@@ -809,6 +809,28 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("settles a file's line reveal only for the request that made it", () => {
+    const fileSurface = () => {
+      const surface = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      if (surface?.kind !== "file") return expect.unreachable();
+      return surface;
+    };
+    useRightPanelStore.getState().openFile(refA, "README.md", 12);
+    const stale = fileSurface().revealRequestId;
+    useRightPanelStore.getState().openFile(refA, "README.md", 30);
+
+    useRightPanelStore.getState().settleFileReveal(refA, "README.md", stale);
+    expect(fileSurface().revealLine).toBe(30);
+
+    useRightPanelStore
+      .getState()
+      .settleFileReveal(refA, "README.md", fileSurface().revealRequestId);
+    expect(fileSurface()).toMatchObject({ relativePath: "README.md", revealLine: null });
+  });
+
   it("tracks one surface per pull request", () => {
     const first = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4909 };
     const second = { projectId: "project-a", repository: "pingdotgg/t3code", number: 4910 };
@@ -1046,31 +1068,5 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
-  });
-});
-
-describe("pull request account surfaces", () => {
-  it("keeps the account guard when switching between tabs for the same project and pull request", () => {
-    const accountA = {
-      projectId: "project-a",
-      repository: "acme/api",
-      number: 7,
-      host: "github.com",
-      expectedAccountId: "account-a",
-    };
-    const accountB = { ...accountA, expectedAccountId: "account-b" };
-    const store = useRightPanelStore.getState();
-    store.openPullRequest(refA, accountA);
-    store.openPullRequest(refA, accountB);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([pullRequestSurface(accountA), pullRequestSurface(accountB)]);
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
-    ).toMatchObject({ expectedAccountId: "account-b" });
-    store.openPullRequest(refA, accountA);
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
-    ).toMatchObject({ expectedAccountId: "account-a" });
   });
 });

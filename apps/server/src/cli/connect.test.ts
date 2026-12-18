@@ -18,9 +18,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 
-import { makeCli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -39,6 +38,7 @@ import {
 
 const readHeadlessSessionConfig = (env: Record<string, string>) =>
   headlessSessionConfig.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
   status: "available",
@@ -164,6 +164,7 @@ it.effect("keeps disconnect causes in structured logs and out of console warning
   const relayFailure = "relay revoke private diagnostic";
 
   return reportCloudDisconnectResults({
+    baseDir: Option.none(),
     clearAuthorization: true,
     liveResult: {
       status: "failed",
@@ -172,7 +173,9 @@ it.effect("keeps disconnect causes in structured logs and out of console warning
     relayResult: Exit.failCause(Cause.die(new Error(relayFailure))),
   }).pipe(
     Effect.provideService(Console.Console, testConsole),
-    Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    Effect.provide(
+      Layer.mergeAll(Logger.layer([logger], { mergeWithExisting: false }), NodeServices.layer),
+    ),
     Effect.tap(() =>
       Effect.sync(() => {
         assert.lengthOf(warnings, 2);
@@ -218,9 +221,14 @@ const captureDisconnectReport = (input: {
     },
   } satisfies Console.Console;
 
-  return reportCloudDisconnectResults(input).pipe(
+  return reportCloudDisconnectResults({ ...input, baseDir: Option.none() }).pipe(
     Effect.provideService(Console.Console, testConsole),
-    Effect.provide(Logger.layer([Logger.make(() => undefined)], { mergeWithExisting: false })),
+    Effect.provide(
+      Layer.mergeAll(
+        Logger.layer([Logger.make(() => undefined)], { mergeWithExisting: false }),
+        NodeServices.layer,
+      ),
+    ),
     Effect.as(lines),
   );
 };
@@ -240,7 +248,10 @@ it.effect("warns to deregister when unlink has no stored CLI authorization", () 
     assert.equal(lines[0]?.text, "T3 Connect is disabled locally.");
     assert.include(lines[1]?.text, "The relay-side environment record was not revoked.");
     assert.include(lines[1]?.text, "T3 Connect page of your T3 account");
-    assert.include(lines[1]?.text, "`t3-fork connect login`");
+    const { command } = yield* resolveHostCliCommand("connect login").pipe(
+      Effect.provide(NodeServices.layer),
+    );
+    assert.include(lines[1]?.text, `\`${command}\``);
     assert.notInclude(lines.map((line) => line.text).join("\n"), "Revoked the relay-side");
   }),
 );
@@ -255,7 +266,10 @@ it.effect("points a failed relay unlink at retry and account deregistration", ()
     const warning = lines.find((line) => line.stream === "warn")?.text ?? "";
 
     assert.equal(lines[0]?.text, "T3 Connect is disabled locally.");
-    assert.include(warning, "Run `t3-fork connect unlink` again when the relay is reachable");
+    const { command } = yield* resolveHostCliCommand("connect unlink").pipe(
+      Effect.provide(NodeServices.layer),
+    );
+    assert.include(warning, `Run \`${command}\` again when the relay is reachable`);
     assert.include(warning, "deregister it from the T3 Connect page of your T3 account");
     assert.notInclude(warning, "relay unreachable");
   }),
@@ -332,12 +346,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               );
         }
 
-        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-          "connect",
-          options?.command ?? "unlink",
-          "--base-dir",
-          baseDir,
-        ]).pipe(
+        yield* runCliWith(["connect", options?.command ?? "unlink", "--base-dir", baseDir], {
+          version: "0.0.0",
+          cloudEnabled: true,
+        }).pipe(
           // TestConsole has no reader for Console.warn.
           Effect.updateService(Console.Console, (console) => ({
             ...console,
@@ -347,7 +359,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           })),
         );
 
-        return { requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
+        return { baseDir, requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -388,11 +400,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("asks a running server to stop its tunnel", () =>
       Effect.gen(function* () {
-        const { requests, printed, warnings } = yield* runConnect(process.pid);
+        const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
         assert.include(printed, "T3 Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
+        const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
+        assert.include(warnings.join("\n"), command);
       }),
     );
   },

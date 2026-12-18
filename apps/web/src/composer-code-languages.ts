@@ -61,6 +61,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   x3: "sage-x3",
   "sage-x3-4gl": "sage-x3",
   cs: "csharp",
+  "c#": "csharp",
   "c++": "cpp",
   js: "javascript",
   md: "markdown",

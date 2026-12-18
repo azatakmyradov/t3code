@@ -1,4 +1,5 @@
 import type { PullRequestAction } from "@t3tools/contracts";
+import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
@@ -17,7 +18,6 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
-import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
@@ -169,7 +169,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
 
 export type PullRequestRowTarget = Pick<
   EnvironmentPullRequestEntry,
-  "environmentId" | "projectId" | "host" | "expectedAccountId" | "repository" | "number"
+  "environmentId" | "projectId" | "host" | "repository" | "number"
 >;
 
 function PullRequestRowImpl({
@@ -275,9 +275,6 @@ function PullRequestRowImpl({
                   reference={{
                     projectId: entry.projectId,
                     host: entry.host,
-                    ...(entry.expectedAccountId === undefined
-                      ? {}
-                      : { expectedAccountId: entry.expectedAccountId }),
                     repository: entry.repository,
                     number: entry.number,
                   }}
@@ -289,7 +286,12 @@ function PullRequestRowImpl({
               ) : null}
               <PullRequestChangeBreakdownStat
                 environmentId={entry.environmentId}
-                reference={pullRequestPanelReference(entry)}
+                reference={{
+                  projectId: entry.projectId,
+                  host: entry.host,
+                  repository: entry.repository,
+                  number: entry.number,
+                }}
                 additions={entry.additions}
                 deletions={entry.deletions}
                 className="font-mono"

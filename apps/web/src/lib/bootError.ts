@@ -30,7 +30,8 @@ export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
     const state = await bridge?.cliCommand.getState();
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
-      return state.onPath
+      // In WSL-only mode onPath describes the distro, not the host shell this command is pasted into.
+      return state.onPath && state.wslDistro === undefined
         ? `${FORK_CLI_COMMAND} triage`
         : `${launcherCommand(state.launcherPath)} triage`;
     }

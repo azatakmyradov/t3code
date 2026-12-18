@@ -4,17 +4,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, type IssueRef } from "@t3tools/contracts";
 
-export type PullRequestNavigationContext = {
-  readonly environmentId: string;
-  readonly projectId: string;
-  readonly host?: string;
-  readonly expectedAccountId?: string;
-};
-
 /** The PullRequest route for a change request link from a project, or null for the browser. */
 export function nativePullRequestDestination(
   url: string,
-  context: PullRequestNavigationContext | null,
+  context: { environmentId: string; projectId: string } | null,
   projects: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">>,
   configLoaded: (environmentId: EnvironmentId) => boolean,
 ) {
@@ -31,9 +24,6 @@ export function nativePullRequestDestination(
   return {
     environmentId: context.environmentId,
     projectId: String(target.project.id),
-    ...(context.expectedAccountId && context.host?.toLowerCase() === target.host?.toLowerCase()
-      ? { expectedAccountId: context.expectedAccountId }
-      : {}),
     repository: target.repository,
     number: target.number,
     ...(parsePullRequestAnchor(url) ? { navigationUrl: url } : {}),

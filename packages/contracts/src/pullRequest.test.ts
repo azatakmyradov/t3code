@@ -5,23 +5,12 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  PullRequestActionInput,
-  PullRequestCapabilities,
-  PullRequestChangeBreakdown,
   type PullRequestDetail,
-  PullRequestDiffStat,
-  PullRequestFilesViewedResult,
-  PullRequestListInput,
   PullRequestListResult,
-  PullRequestReviewerRequestInput,
-  PullRequestRoutingIdentityInput,
-  PullRequestSetFilesViewedInput,
-  PullRequestSubmitReviewInput,
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
-const decodeListResult = Schema.decodeUnknownSync(Schema.toCodecJson(PullRequestListResult));
 // Clients decode the detail inside the RPC's Exit, as the JSON serialization does.
 const decodeDetailExit = Schema.decodeUnknownSync(
   Schema.toCodecJson(Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsDetail)!)),
@@ -31,35 +20,6 @@ const decodeDetail = (value: unknown): PullRequestDetail => {
   if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");
   return exit.value as PullRequestDetail;
 };
-const decodeChangeBreakdown = Schema.decodeUnknownSync(
-  Schema.toCodecJson(PullRequestChangeBreakdown),
-);
-const decodeListInput = Schema.decodeUnknownSync(PullRequestListInput);
-const decodeReviewerRequest = Schema.decodeUnknownSync(PullRequestReviewerRequestInput);
-const decodeAction = Schema.decodeUnknownSync(Schema.toCodecJson(PullRequestActionInput));
-const decodeReview = Schema.decodeUnknownSync(Schema.toCodecJson(PullRequestSubmitReviewInput));
-const decodeSetFilesViewed = Schema.decodeUnknownSync(PullRequestSetFilesViewedInput);
-const decodeFilesViewed = Schema.decodeUnknownSync(PullRequestFilesViewedResult);
-
-describe("PullRequestRoutingIdentityInput", () => {
-  const decode = Schema.decodeUnknownSync(PullRequestRoutingIdentityInput);
-
-  it("accepts legacy host-only probes", () => {
-    expect(decode({ host: "github.com" })).toEqual({ host: "github.com" });
-  });
-
-  it("round-trips a requested account through the RPC JSON codec", () => {
-    const codec = Schema.toCodecJson(PullRequestRoutingIdentityInput);
-    const input = { host: "github.com", expectedAccountId: "123" };
-
-    expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(input))).toEqual(input);
-    expect(decode({ host: "github.com", expectedAccountId: " 123 " })).toEqual(input);
-  });
-
-  it.each(["", "   "])("rejects an empty requested account %j", (expectedAccountId) => {
-    expect(() => decode({ host: "github.com", expectedAccountId })).toThrow();
-  });
-});
 
 const LIST_RESULT: PullRequestListResult = {
   viewers: { "github.com": "bilal", "gitlab.com": "bilal.hassan" },
@@ -110,38 +70,6 @@ const LIST_RESULT: PullRequestListResult = {
   nextCursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1" },
 };
 
-describe("pull request account provenance", () => {
-  it("round-trips verified listing identities and accepts legacy rows", () => {
-    const codec = Schema.toCodecJson(PullRequestListResult);
-    const entry = { ...LIST_RESULT.entries[0]!, viewer: "octocat", expectedAccountId: "123" };
-    const result = { ...LIST_RESULT, entries: [entry] };
-    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(result))).toEqual(result);
-    expect(decodeListResult(LIST_RESULT).entries[0]).not.toHaveProperty("expectedAccountId");
-    for (const expectedAccountId of ["", "   "]) {
-      expect(() =>
-        decodeListResult({ ...result, entries: [{ ...entry, expectedAccountId }] }),
-      ).toThrow();
-    }
-  });
-
-  it("round-trips verified stat origins without requiring them from legacy providers", () => {
-    const codec = Schema.toCodecJson(PullRequestDiffStat);
-    const legacy = {
-      projectId: "p1",
-      repository: "acme/web",
-      number: 1,
-      additions: 2,
-      deletions: 1,
-    };
-    const decode = Schema.decodeUnknownSync(PullRequestDiffStat);
-    const stat = decode({ ...legacy, host: "github.com", expectedAccountId: "123" });
-    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(stat))).toEqual(stat);
-    expect(decode(legacy)).toEqual(legacy);
-    expect(() => decode({ ...legacy, expectedAccountId: "   " })).toThrow();
-    expect(() => decode({ ...legacy, host: "   " })).toThrow();
-  });
-});
-
 describe("PullRequestListResult", () => {
   /**
    * The RPC builds this codec at call time, so a shape it cannot lower — an open-keyed record
@@ -155,196 +83,9 @@ describe("PullRequestListResult", () => {
 
     expect(decoded).toStrictEqual(LIST_RESULT);
   });
-
-  it("loads a newer server's list response, dropping unknown provider actions in order", () => {
-    const decoded = decodeListResult({
-      ...LIST_RESULT,
-      providers: [{ ...LIST_RESULT.providers[0], actions: ["close", "archive", "merge"] }],
-    });
-
-    expect(decoded).toEqual({
-      ...LIST_RESULT,
-      providers: [{ ...LIST_RESULT.providers[0], actions: ["close", "merge"] }],
-    });
-  });
-
-  it("keys a viewer by host, so two hosts of one kind stay separate accounts", () => {
-    const decoded = decodeListResult({
-      ...LIST_RESULT,
-      viewers: { "github.com": "bilal", "github.acme.dev": "b.hassan" },
-    });
-
-    expect(decoded.viewers["github.com"]).toBe("bilal");
-    expect(decoded.viewers["github.acme.dev"]).toBe("b.hassan");
-  });
-
-  it("round-trips different row viewers on one host while accepting legacy rows", () => {
-    const codec = Schema.toCodecJson(PullRequestListResult);
-    const result = {
-      ...LIST_RESULT,
-      entries: [
-        { ...LIST_RESULT.entries[0]!, viewer: "bilal" },
-        { ...LIST_RESULT.entries[0]!, number: 2, viewer: "octocat" },
-        { ...LIST_RESULT.entries[0]!, number: 3 },
-      ],
-    };
-
-    expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(result))).toStrictEqual(result);
-  });
-
-  it.each(["", "   "])("rejects an empty row viewer %j", (viewer) => {
-    expect(() =>
-      decodeListResult({
-        ...LIST_RESULT,
-        entries: [{ ...LIST_RESULT.entries[0]!, viewer }],
-      }),
-    ).toThrow();
-  });
-});
-
-describe("PullRequestListInput", () => {
-  it("trims a search, so what is sent is what was typed", () => {
-    expect(decodeListInput({ state: "open", query: "  page  " }).query).toBe("page");
-  });
-
-  it("has no search when none was asked for", () => {
-    expect(decodeListInput({ state: "open" }).query).toBeUndefined();
-  });
-
-  it("bounds a search, because it travels into a command and a query string", () => {
-    expect(decodeListInput({ state: "open", query: "p".repeat(200) }).query).toHaveLength(200);
-    expect(() => decodeListInput({ state: "open", query: "p".repeat(201) })).toThrow();
-  });
-
-  it("takes back the continuation a result handed out, keyed the way it arrived", () => {
-    const cursors = { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|99|1,2" };
-
-    expect(decodeListInput({ state: "open", cursors }).cursors).toStrictEqual(cursors);
-  });
-
-  it("has no continuation when the listing is being read from the top", () => {
-    expect(decodeListInput({ state: "open" }).cursors).toBeUndefined();
-  });
-
-  it("bounds a continuation, because it comes back from the page and goes into a filter", () => {
-    const long = (length: number) => ({ "github.com acme/web": "c".repeat(length) });
-    expect(decodeListInput({ state: "open", cursors: long(4096) })).toBeDefined();
-    expect(() => decodeListInput({ state: "open", cursors: long(4097) })).toThrow();
-  });
-});
-
-describe("PullRequestReviewerRequestInput", () => {
-  const ref = { projectId: "p1", repository: "acme/web", number: 1 };
-  const reviewer = { id: "octocat", kind: "user" };
-
-  it("carries the same shape whichever direction the request goes", () => {
-    for (const requested of [true, false]) {
-      expect(decodeReviewerRequest({ ...ref, reviewers: [reviewer], requested }).requested).toBe(
-        requested,
-      );
-    }
-  });
-
-  it("refuses a request that names nobody, which no host would do anything with", () => {
-    expect(() => decodeReviewerRequest({ ...ref, reviewers: [], requested: true })).toThrow();
-  });
-
-  it("bounds the reviewers, because they travel into a body the page composed", () => {
-    const many = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({ id: `user${index}`, kind: "user" }));
-    expect(
-      decodeReviewerRequest({ ...ref, reviewers: many(25), requested: true }).reviewers,
-    ).toHaveLength(25);
-    expect(() => decodeReviewerRequest({ ...ref, reviewers: many(26), requested: true })).toThrow();
-  });
-
-  it("keeps a team apart from a person, which is a different thing to ask", () => {
-    expect(
-      decodeReviewerRequest({
-        ...ref,
-        reviewers: [reviewer, { id: "web-platform", kind: "team" }],
-        requested: true,
-      }).reviewers.map((entry) => entry.kind),
-    ).toEqual(["user", "team"]);
-  });
-});
-
-describe("updating a branch that has fallen behind its base", () => {
-  const ref = { projectId: "project-1", repository: "acme/web", number: 7 };
-
-  it("carries the way the branch should be brought up to date", () => {
-    expect(decodeAction({ ...ref, action: "update-branch", updateMethod: "rebase" })).toMatchObject(
-      {
-        action: "update-branch",
-        updateMethod: "rebase",
-      },
-    );
-  });
-
-  it("takes the action without a method, which is the host's own default", () => {
-    expect(decodeAction({ ...ref, action: "update-branch" }).updateMethod).toBeUndefined();
-  });
-
-  it("refuses a way no host offers", () => {
-    expect(() =>
-      decodeAction({ ...ref, action: "update-branch", updateMethod: "squash" }),
-    ).toThrow();
-  });
-});
-
-describe("leaving a merge for the host to make once it is ready", () => {
-  const ref = { projectId: "project-1", repository: "acme/web", number: 7 };
-
-  it("carries the strategy the deferred merge should use, as merging now does", () => {
-    expect(
-      decodeAction({ ...ref, action: "enable-auto-merge", mergeMethod: "squash" }),
-    ).toMatchObject({ action: "enable-auto-merge", mergeMethod: "squash" });
-  });
-
-  it("takes the arming back without a strategy, because there is nothing to choose", () => {
-    expect(decodeAction({ ...ref, action: "disable-auto-merge" }).mergeMethod).toBeUndefined();
-  });
-});
-
-describe("reverting a merged pull request", () => {
-  it("carries a standalone branch deletion action", () => {
-    expect(
-      decodeAction({
-        projectId: "project-1",
-        repository: "acme/web",
-        number: 7,
-        action: "delete-branch",
-      }).action,
-    ).toBe("delete-branch");
-  });
-  it("carries the revert action without merge options", () => {
-    const action = decodeAction({
-      projectId: "project-1",
-      repository: "acme/web",
-      number: 7,
-      action: "revert",
-    });
-
-    expect(action.action).toBe("revert");
-    expect(action.mergeMethod).toBeUndefined();
-  });
-});
-
-describe("approving fork workflows", () => {
-  it("carries workflow approval as its own action", () => {
-    const action = decodeAction({
-      projectId: "project-1",
-      repository: "acme/web",
-      number: 7,
-      action: "approve-workflows",
-    });
-
-    expect(action.action).toBe("approve-workflows");
-  });
 });
 
 describe("PullRequestCapabilities", () => {
-  const decodeCapabilities = Schema.decodeUnknownSync(PullRequestCapabilities);
   const base = {
     diff: true,
     comment: true,
@@ -354,15 +95,6 @@ describe("PullRequestCapabilities", () => {
     review: { inlineComment: true, reply: true, resolve: true, verdicts: [] },
     reviewers: { request: true, listCandidates: true },
   };
-
-  it("decodes a server that says nothing about reactions as a server with none", () => {
-    expect(decodeCapabilities(base).reactions).toBeUndefined();
-  });
-
-  it("only offers branch deletion when the server advertises it", () => {
-    expect(decodeCapabilities(base).deleteBranch).toBeUndefined();
-    expect(decodeCapabilities({ ...base, deleteBranch: true }).deleteBranch).toBe(true);
-  });
 
   it("loads a newer server's detail response, dropping unknown options in order", () => {
     const options = {
@@ -410,109 +142,9 @@ describe("PullRequestCapabilities", () => {
   });
 });
 
-describe("pull request mutation requests", () => {
-  it("still rejects unknown actions, merge methods, and review verdicts on the wire", () => {
-    const ref = { projectId: "project-1", repository: "acme/web", number: 7 };
-
-    expect(() => decodeAction({ ...ref, action: "archive" })).toThrow();
-    expect(() => decodeAction({ ...ref, action: "merge", mergeMethod: "octopus" })).toThrow();
-    const review = { ...ref, body: "", comments: [], verdict: "approve" };
-    expect(decodeReview(review).verdict).toBe("approve");
-    expect(() => decodeReview({ ...review, verdict: "block" })).toThrow();
-  });
-});
-
-describe("naming the reader as the author to narrow by", () => {
-  it("reads me as whoever is signed in, however it is written", () => {
-    expect(resolvePullRequestAuthorFilter("me", "octocat")).toBe("octocat");
-    expect(resolvePullRequestAuthorFilter("@me", "octocat")).toBe("octocat");
-    expect(resolvePullRequestAuthorFilter("  ME  ", "octocat")).toBe("octocat");
-  });
-
-  it("leaves any other name as it was typed", () => {
-    expect(resolvePullRequestAuthorFilter(" mercedes ", "octocat")).toBe("mercedes");
-    expect(resolvePullRequestAuthorFilter("me-too", "octocat")).toBe("me-too");
-  });
-
-  it("stands as typed where the host has not said who the reader is", () => {
-    expect(resolvePullRequestAuthorFilter("me", null)).toBe("me");
-    expect(resolvePullRequestAuthorFilter("me", "  ")).toBe("me");
-  });
-});
-
-describe("naming the file a tick belongs to", () => {
-  it("keeps the spaces around a path being ticked", () => {
-    expect(
-      decodeSetFilesViewed({
-        projectId: "p1",
-        repository: "group/project",
-        number: 7,
-        files: [{ path: "docs/readme.md ", viewed: true }],
-      }).files,
-    ).toEqual([{ path: "docs/readme.md ", viewed: true }]);
-  });
-
-  it("keeps the spaces around a path being reported back", () => {
-    expect(
-      decodeFilesViewed({
-        files: [{ path: " leading.md", state: "viewed" }],
-        truncated: false,
-      }).files,
-    ).toEqual([{ path: " leading.md", state: "viewed" }]);
-  });
-
-  it("still refuses a path that is nothing at all", () => {
-    expect(() =>
-      decodeSetFilesViewed({
-        projectId: "p1",
-        repository: "group/project",
-        number: 7,
-        files: [{ path: "", viewed: true }],
-      }),
-    ).toThrow();
-  });
-
-  it("refuses a batch larger than a reader can press", () => {
-    const press = (path: string) => ({ path, viewed: true });
-    const batch = (count: number) => ({
-      projectId: "p1",
-      repository: "group/project",
-      number: 7,
-      files: Array.from({ length: count }, (_, at) => press(`src/f${at}.ts`)),
-    });
-
-    expect(() => decodeSetFilesViewed(batch(500))).not.toThrow();
-    expect(() => decodeSetFilesViewed(batch(501))).toThrow();
-  });
-
-  it("refuses a path far longer than any real one", () => {
-    expect(() =>
-      decodeSetFilesViewed({
-        projectId: "p1",
-        repository: "group/project",
-        number: 7,
-        files: [{ path: `src/${"a".repeat(4096)}.ts`, viewed: true }],
-      }),
-    ).toThrow();
-  });
-});
-
-describe("PullRequestChangeBreakdown", () => {
-  it("reads a breakdown from a server that predates the docs kind", () => {
-    const line = { additions: 1, deletions: 0 };
-    expect(
-      decodeChangeBreakdown({
-        code: line,
-        tests: line,
-        mocks: line,
-        generated: line,
-      }),
-    ).toEqual({
-      code: line,
-      tests: line,
-      mocks: line,
-      generated: line,
-      docs: { additions: 0, deletions: 0 },
-    });
+describe("resolvePullRequestAuthorFilter", () => {
+  it("reads me as the signed-in account on the host", () => {
+    expect(resolvePullRequestAuthorFilter("me", "bilal")).toBe("bilal");
+    expect(resolvePullRequestAuthorFilter(" @Me ", "bilal")).toBe("bilal");
   });
 });

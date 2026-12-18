@@ -58,15 +58,14 @@ vi.mock("../../state/pull-requests", async () => {
       }),
     );
   });
-  const { pullRequestListHead } = await import("./pullRequestList");
-  const { EMPTY_PULL_REQUEST_LIST_STATS } = await import("./pullRequestListStats");
+  const { EMPTY_PULL_REQUEST_STATS_CACHE, pullRequestListHead } = await import("./pullRequestList");
   const pages = Atom.family((_key: string) =>
     Atom.make<ReturnType<typeof pullRequestListHead> | null>(null),
   );
   return {
     pullRequestListPagesKey: (target: unknown) => JSON.stringify(target),
     pullRequestListPagesFamily: pages,
-    pullRequestListStatsFamily: Atom.family(() => Atom.make(EMPTY_PULL_REQUEST_LIST_STATS)),
+    pullRequestListStatsFamily: Atom.family(() => Atom.make(EMPTY_PULL_REQUEST_STATS_CACHE)),
     composerPullRequests: {
       list: (target: unknown) => list(JSON.stringify(target)),
       listStats: Atom.family(() => Atom.make(AsyncResult.success({ stats: [] }))),

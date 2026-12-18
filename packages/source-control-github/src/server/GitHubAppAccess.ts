@@ -7,7 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { GitHubCredentialContext } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -63,7 +62,6 @@ export class GitHubAppAccess extends Context.Service<
     readonly credentialFor: (
       host: string,
       repository: string,
-      context?: GitHubCredentialContext,
     ) => Effect.Effect<
       GitHubRequestPolicy.GitHubHeldCredential,
       GitHubRequestPolicy.GitHubApiError
@@ -204,13 +202,14 @@ export const make = Effect.gen(function* () {
 
   const credentialFor: GitHubAppAccess["Service"]["credentialFor"] = Effect.fn(
     "GitHubAppAccess.credentialFor",
-  )(function* (host, repository, context) {
-    if (context !== undefined) return yield* api.credential(host, context);
+  )(function* (host, repository) {
     // Pinned work cannot be handed on, so only confirmed app access keeps the app credential.
-    if ((yield* coverageFor(host, repository)) === "covered") return yield* api.credential(host);
+    if ((yield* coverageFor(host, repository)) === "covered") {
+      return yield* api.credential(host, { repository });
+    }
     return yield* api
-      .credential(host, { personal: true })
-      .pipe(Effect.catch(() => api.credential(host)));
+      .credential(host, { personal: true, repository })
+      .pipe(Effect.catch(() => api.credential(host, { repository })));
   });
 
   return GitHubAppAccess.of({ reach, viewer, credentialFor });

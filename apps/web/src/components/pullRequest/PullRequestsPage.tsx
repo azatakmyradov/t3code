@@ -1,4 +1,12 @@
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+  comparePullRequestsByRecency,
+  rememberPullRequestHosts,
+  resetPullRequestHosts,
+  type PullRequestHostRead,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   pullRequestAuthenticationSettingsProvider,
@@ -46,8 +54,6 @@ import {
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
   retainVisiblePullRequestStatsBatches,
-  type EnvironmentPullRequestEntry,
-  type MergedPullRequestList,
   type PullRequestDiffStats,
   type PullRequestStatsBatch,
   type PullRequestStatsPolicy,
@@ -57,7 +63,6 @@ import {
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
-  comparePullRequestsByRecency,
   largestPullRequestReadCount,
   samePullRequestListCursors,
 } from "./pullRequestList.logic";
@@ -94,11 +99,7 @@ import {
   usePullRequestScope,
   type PullRequestsSearch,
 } from "./usePullRequestListView";
-import {
-  findPullRequestListEntry,
-  pullRequestGroups,
-  pullRequestListEntryId,
-} from "./pullRequestListGroups.logic";
+import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
@@ -144,11 +145,6 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
-import {
-  rememberPullRequestHosts,
-  resetPullRequestHosts,
-  type PullRequestHostRead,
-} from "./pullRequestProjectAssignment.logic";
 
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 
@@ -300,7 +296,6 @@ export function PullRequestsPage() {
           ...(next.environmentId ? { environmentId: next.environmentId } : {}),
           ...(next.host ? { host: next.host } : {}),
           ...(next.selectedHost ? { selectedHost: next.selectedHost } : {}),
-          ...(next.selectedAccountId ? { selectedAccountId: next.selectedAccountId } : {}),
           ...(next.selectedProjectId ? { selectedProjectId: next.selectedProjectId } : {}),
           ...(next.selectedEnvironmentId
             ? { selectedEnvironmentId: next.selectedEnvironmentId }
@@ -322,7 +317,6 @@ export function PullRequestsPage() {
     selectedProjectId: undefined,
     selectedEnvironmentId: undefined,
     selectedHost: undefined,
-    selectedAccountId: undefined,
   };
   const updateListScope = (patch: PullRequestListPreferencePatch) => {
     const currentPreferences = pullRequestListPreferences({
@@ -861,7 +855,6 @@ export function PullRequestsPage() {
     const stat = {
       ...panelSummary,
       host: renderedPullRequestSurface?.host,
-      expectedAccountId: renderedPullRequestSurface?.expectedAccountId,
       environmentId: panelEnvironmentId,
       additions: panelSummary.additions,
       deletions: panelSummary.deletions,
@@ -1208,17 +1201,6 @@ export function PullRequestsPage() {
     if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
   }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
 
-  // Like the panel, an old link without a host reads its own project's checkout host.
-  const withInferredHost = <S extends PullRequestSurface>(surface: S): S => {
-    if (surface.host !== undefined) return surface;
-    const environmentId = surface.environmentId ?? selectedProject?.environmentId;
-    const identity = projects.find(
-      (project) => project.id === surface.projectId && project.environmentId === environmentId,
-    )?.repositoryIdentity;
-    return identity
-      ? { ...surface, host: sourceControlClients.changeRequestHost(identity, identity.provider) }
-      : surface;
-  };
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null
       ? {
@@ -1226,8 +1208,14 @@ export function PullRequestsPage() {
           repository: activePullRequestSurface.repository,
           number: activePullRequestSurface.number,
           projectId: activePullRequestSurface.projectId as ProjectId,
-          expectedAccountId: activePullRequestSurface.expectedAccountId,
-          host: withInferredHost(activePullRequestSurface).host,
+          host:
+            activePullRequestSurface.host ??
+            (selectedProject?.repositoryIdentity
+              ? sourceControlClients.changeRequestHost(
+                  selectedProject.repositoryIdentity,
+                  selectedProject.repositoryIdentity.provider,
+                )
+              : undefined),
         }
       : null;
 
@@ -1240,7 +1228,6 @@ export function PullRequestsPage() {
             number: surface.number,
             selectedProjectId: surface.projectId as ProjectId,
             selectedHost: surface.host,
-            selectedAccountId: surface.expectedAccountId,
             ...(surface.environmentId === undefined
               ? {}
               : { selectedEnvironmentId: surface.environmentId as EnvironmentId }),
@@ -1281,7 +1268,6 @@ export function PullRequestsPage() {
       selectedProjectId: entry.projectId,
       selectedEnvironmentId: entry.environmentId,
       selectedHost: entry.host,
-      selectedAccountId: entry.expectedAccountId,
     });
   };
 
@@ -1774,16 +1760,12 @@ export function PullRequestsPage() {
                   repository: reference.repository,
                   number: reference.number,
                   ...(reference.host ? { host: reference.host } : {}),
-                  ...(reference.expectedAccountId === undefined
-                    ? {}
-                    : { expectedAccountId: reference.expectedAccountId }),
                   environmentId: panelEnvironmentId,
                 });
                 updateSearch({
                   repository: reference.repository,
                   number: reference.number,
                   selectedHost: reference.host,
-                  selectedAccountId: reference.expectedAccountId,
                   selectedProjectId: reference.projectId,
                   selectedEnvironmentId: panelEnvironmentId,
                 });
@@ -1793,9 +1775,8 @@ export function PullRequestsPage() {
                 projectId: renderedPullRequestSurface.projectId as ProjectId,
               })}
               listEntry={
-                findPullRequestListEntry(
-                  listedPullRequestsBySurface,
-                  withInferredHost(renderedPullRequestSurface),
+                listedPullRequestsBySurface.get(
+                  pullRequestListEntryId(renderedPullRequestSurface),
                 ) ?? null
               }
               refreshToken={detailRefreshToken}
@@ -1803,9 +1784,8 @@ export function PullRequestsPage() {
               onActed={(action, phase = "done", reply) => {
                 // From every row held, not the ones on screen: a pull request closed from an open
                 // list has left the screen, and reopening it has to find it anyway.
-                const acted = findPullRequestListEntry(
-                  heldPullRequestsBySurface,
-                  withInferredHost(renderedPullRequestSurface),
+                const acted = heldPullRequestsBySurface.get(
+                  pullRequestListEntryId(renderedPullRequestSurface),
                 );
                 if (reply !== undefined) {
                   if (acted !== undefined) {

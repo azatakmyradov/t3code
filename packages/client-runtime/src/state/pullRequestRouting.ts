@@ -41,6 +41,7 @@ const reads = new Set<string>([
   WS_METHODS.pullRequestsPreview,
   WS_METHODS.pullRequestsChecks,
   WS_METHODS.pullRequestsActivity,
+  WS_METHODS.pullRequestsArtifacts,
   WS_METHODS.pullRequestsThreadComments,
   WS_METHODS.pullRequestsDiffFileContents,
   WS_METHODS.pullRequestsFilesViewed,
@@ -389,12 +390,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
     const identity = yield* reads.has(tag)
       ? shareMetadataRead(
           pendingRouting,
-          encodeKey([
-            ref.projectId,
-            ref.host?.toLowerCase() ?? null,
-            ref.repository.toLowerCase(),
-            ref.expectedAccountId ?? null,
-          ]),
+          encodeKey([ref.projectId, ref.host?.toLowerCase() ?? null, ref.repository.toLowerCase()]),
           identityProbe,
         )
       : identityProbe;
@@ -458,10 +454,11 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
         if (id !== origin.target.environmentId) {
           if (!(yield* routingAllowed(registry, origin.target.environmentId, id, writes.has(tag))))
             return yield* visit(index + 1);
-          // Older servers may ignore the requested account; verify the returned identity before dispatch.
+          // An older server would discard expectedAccountId. Verify it implements the guard first.
+          // The repository picks the account on a host that signs in per repository owner.
           const alternateProbe = request(WS_METHODS.pullRequestsRoutingIdentity, {
             host: identity.host,
-            expectedAccountId: identity.accountId,
+            repository: ref.repository,
           }).pipe(
             Effect.timeout("2 seconds"),
             Effect.catchCause((cause) =>
@@ -474,7 +471,7 @@ export function createPullRequestRouter(options?: PullRequestRouterOptions) {
               reads.has(tag)
                 ? shareMetadataRead(
                     pendingIdentities,
-                    encodeKey([identity.host.toLowerCase(), identity.accountId]),
+                    encodeKey([identity.host.toLowerCase(), ref.repository.toLowerCase()]),
                     alternateProbe,
                   )
                 : alternateProbe,

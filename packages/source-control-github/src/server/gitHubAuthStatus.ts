@@ -90,7 +90,8 @@ export function effectiveGitHubAccount(
   return (
     usable.find((account) => account.environmentVariable !== null) ??
     (choice?.account === undefined
-      ? findAuthenticatedGitHubAccount(usable)
-      : usable.find((account) => account.account === choice.account))
+      ? undefined
+      : usable.find((account) => account.account === choice.account)) ??
+    findAuthenticatedGitHubAccount(usable)
   );
 }

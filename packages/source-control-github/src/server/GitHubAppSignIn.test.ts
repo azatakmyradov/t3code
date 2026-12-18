@@ -6,17 +6,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ServerSettingsError,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
@@ -54,11 +49,8 @@ function harness(options: {
   readonly handle: (sent: Sent) => Reply;
   readonly signIns?: Record<string, string>;
   readonly tokens?: Record<string, string>;
-  readonly accounts?: Record<string, string>;
-  readonly selectedAccount?: string;
   /** Without one, the server has no `gh` login to fall back to. */
   readonly ghSignedIn?: boolean;
-  readonly ghMissing?: boolean;
   /** Makes every settings write fail, as a full disk would. */
   readonly settingsWritesFail?: boolean;
   /** Holds a request open until it completes, to interleave other work with it. */
@@ -91,45 +83,18 @@ function harness(options: {
       }),
     );
   });
-  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
-    options.ghMissing
-      ? Effect.fail(
-          new VcsProcessSpawnError({
-            operation: input.operation,
-            command: input.command,
-            cwd: input.cwd,
-            cause: PlatformError.systemError({
-              _tag: "NotFound",
-              module: "ChildProcess",
-              method: "spawn",
-            }),
-          }),
-        )
-      : Effect.succeed({
-          exitCode: ChildProcessSpawner.ExitCode(0),
-          stdout:
-            options.ghSignedIn === false
-              ? ""
-              : options.accounts === undefined
-                ? "gh-token\n"
-                : input.args[0] === "api"
-                  ? (options.accounts[input.cwd] ?? "")
-                  : `token-for-${input.args.at(-1)}\n`,
-          stderr: "",
-          stdoutTruncated: false,
-          stderrTruncated: false,
-        });
+  const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = () =>
+    Effect.succeed({
+      exitCode: ChildProcessSpawner.ExitCode(0),
+      stdout: options.ghSignedIn === false ? "" : "gh-token\n",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
   const host = TestSourceControlHost.layer({
     settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       sourceControlHosts: {
-        github: {
-          signIns: options.signIns ?? {},
-          tokens: options.tokens ?? {},
-          hosts:
-            options.selectedAccount === undefined
-              ? {}
-              : { "github.com": { enabled: true, account: options.selectedAccount } },
-        },
+        github: { signIns: options.signIns ?? {}, tokens: options.tokens ?? {} },
       },
     }),
     process: { run },
@@ -407,97 +372,6 @@ describe("GitHub requests with the app sign-in", () => {
       expect(signedIn.requests.map((sent) => sent.token)).toEqual(["ghu_current"]);
       expect(withToken.requests.map((sent) => sent.token)).toEqual(["saved-pat"]);
     });
-  });
-
-  it.effect(
-    "keeps checkout credentials ahead of an app sign-in for REST and pinned repository work",
-    () => {
-      const { layer, requests } = harness({
-        signIns: { "github.com": session() },
-        accounts: { "/personal": "personal", "/work": "work" },
-        handle: answerUser,
-      });
-      return Effect.gen(function* () {
-        const api = yield* GitHubRest.GitHubRest;
-        const appAccess = yield* GitHubAppAccess.GitHubAppAccess;
-        for (const cwd of ["/personal", "/work"]) {
-          const response = yield* api.rest({
-            host: "github.com",
-            credentialContext: { cwd },
-            operation: "test",
-            path: "user",
-          });
-          expect(JSON.parse(response.body)).toEqual({ login: `token-for-${cwd.slice(1)}` });
-          const held = yield* appAccess.credentialFor("github.com", "acme/repo", { cwd });
-          expect(Redacted.value(held.token)).toBe(`token-for-${cwd.slice(1)}`);
-        }
-        expect(requests.map((sent) => sent.token)).toEqual([
-          "token-for-personal",
-          "token-for-work",
-        ]);
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
-  it.effect(
-    "fails closed on a signed-out Settings account while an app sign-in is available",
-    () => {
-      const { layer, requests } = harness({
-        signIns: { "github.com": session() },
-        selectedAccount: "former-job",
-        ghSignedIn: false,
-        handle: answerUser,
-      });
-      return Effect.gen(function* () {
-        const error = yield* Effect.flip(readUser);
-        expect(error._tag).toBe("GitHubNotSignedInError");
-        expect(requests).toEqual([]);
-      }).pipe(Effect.provide(layer));
-    },
-  );
-
-  it.effect("uses the app sign-in for checkout work when gh is not installed", () => {
-    const { layer, requests } = harness({
-      signIns: { "github.com": session() },
-      ghMissing: true,
-      handle: answerUser,
-    });
-    return Effect.gen(function* () {
-      const api = yield* GitHubRest.GitHubRest;
-      const appAccess = yield* GitHubAppAccess.GitHubAppAccess;
-      const response = yield* api.rest({
-        host: "github.com",
-        credentialContext: { cwd: "/repo" },
-        operation: "test",
-        path: "user",
-      });
-      expect(JSON.parse(response.body)).toEqual({ login: "ghu_current" });
-      const held = yield* appAccess.credentialFor("github.com", "acme/repo", { cwd: "/repo" });
-      expect(Redacted.value(held.token)).toBe("ghu_current");
-      expect(requests.map((sent) => sent.token)).toEqual(["ghu_current"]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("does not replace a selected Settings account when gh is missing", () => {
-    const { layer, requests } = harness({
-      signIns: { "github.com": session() },
-      selectedAccount: "former-job",
-      ghMissing: true,
-      handle: answerUser,
-    });
-    return Effect.gen(function* () {
-      const api = yield* GitHubRest.GitHubRest;
-      const error = yield* Effect.flip(
-        api.rest({
-          host: "github.com",
-          credentialContext: { cwd: "/repo" },
-          operation: "test",
-          path: "user",
-        }),
-      );
-      expect(error._tag).toBe("GitHubCliMissingError");
-      expect(requests).toEqual([]);
-    }).pipe(Effect.provide(layer));
   });
 
   it.effect("asks again with the user's own credential when the app gets not found", () => {

@@ -1,4 +1,10 @@
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
+import {
+  EnvironmentId,
+  ProjectId,
+  type PullRequestListEntry,
+  type PullRequestSummary,
+} from "@t3tools/contracts";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { useLocale, useMessages } from "gt-react-native";
@@ -15,8 +21,16 @@ import {
   type WithheldFileLoad,
 } from "./pullRequestDiffPages";
 
-import { pullRequestTarget, type PullRequestParams } from "./pullRequestTarget";
-export { pullRequestTarget, type PullRequestParams } from "./pullRequestTarget";
+export type PullRequestParams = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly host?: string;
+  readonly navigationUrl?: string;
+  readonly navigationId?: number;
+  readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
+};
 
 export type PullRequestDiffParams = PullRequestParams & { readonly commit?: string };
 
@@ -28,12 +42,21 @@ export function pullRequestParams(params: PullRequestParams): PullRequestParams 
     repository: params.repository,
     number: params.number,
     ...(params.host === undefined ? {} : { host: params.host }),
-    ...(params.expectedAccountId === undefined
-      ? {}
-      : { expectedAccountId: params.expectedAccountId }),
     ...(params.navigationUrl === undefined ? {} : { navigationUrl: params.navigationUrl }),
     ...(params.navigationId === undefined ? {} : { navigationId: params.navigationId }),
     ...(params.initialSummary === undefined ? {} : { initialSummary: params.initialSummary }),
+  };
+}
+
+export function pullRequestTarget(params: PullRequestParams) {
+  return {
+    environmentId: EnvironmentId.make(params.environmentId),
+    input: {
+      projectId: ProjectId.make(params.projectId),
+      repository: params.repository,
+      number: params.number,
+      ...(params.host ? { host: params.host } : {}),
+    },
   };
 }
 

@@ -15,7 +15,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 150 }, (_, index) => index + 1),
+        Array.from({ length: 162 }, (_, index) => index + 1),
       );
     }),
   );
@@ -124,6 +124,18 @@ layer("055_OrchestrationV2", (it) => {
         [148, "WorkflowStepThreadIndex"],
         [149, "HomeWidgets"],
         [150, "HomeWidgetInlineWorkOutput"],
+        [151, "ActiveThreadGroupIndex"],
+        [152, "WebhookTaskDueIndex"],
+        [153, "GuestShareLookupIndex"],
+        [154, "RunUpdatedEventIndex"],
+        [155, "WorkflowRunsByWorkflowIndex"],
+        [156, "WorkflowExpiryIndexes"],
+        [157, "WorkflowRunningStepIndex"],
+        [158, "FreshContextRunIndex"],
+        [159, "WorkflowRunsParentWaitIndex"],
+        [160, "LiveRunForkIndex"],
+        [161, "ProjectSettledThreadsIndex"],
+        [162, "TimelineHistoryReadIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -240,6 +252,18 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 148, name: "WorkflowStepThreadIndex" },
         { migration_id: 149, name: "HomeWidgets" },
         { migration_id: 150, name: "HomeWidgetInlineWorkOutput" },
+        { migration_id: 151, name: "ActiveThreadGroupIndex" },
+        { migration_id: 152, name: "WebhookTaskDueIndex" },
+        { migration_id: 153, name: "GuestShareLookupIndex" },
+        { migration_id: 154, name: "RunUpdatedEventIndex" },
+        { migration_id: 155, name: "WorkflowRunsByWorkflowIndex" },
+        { migration_id: 156, name: "WorkflowExpiryIndexes" },
+        { migration_id: 157, name: "WorkflowRunningStepIndex" },
+        { migration_id: 158, name: "FreshContextRunIndex" },
+        { migration_id: 159, name: "WorkflowRunsParentWaitIndex" },
+        { migration_id: 160, name: "LiveRunForkIndex" },
+        { migration_id: 161, name: "ProjectSettledThreadsIndex" },
+        { migration_id: 162, name: "TimelineHistoryReadIndexes" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

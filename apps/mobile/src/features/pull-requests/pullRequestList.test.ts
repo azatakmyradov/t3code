@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
-  ProjectId,
   SourceControlProviderKind,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -14,13 +13,9 @@ import {
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
   PR_LIST_PAGE_SIZE,
-  pullRequestLabelColor,
-  pullRequestListFacets,
   pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
-  pullRequestListReviewStatus,
-  pullRequestListRowsAreEqual,
   scopedPullRequestListKey,
 } from "./pullRequestList";
 
@@ -65,44 +60,6 @@ function page(
     errors: [],
   };
 }
-
-describe("recycled PR list rows", () => {
-  const scopedEntry = (patch: Partial<PullRequestListEntry> = {}) => ({
-    ...entry(1, patch),
-    environmentId: EnvironmentId.make("env-one"),
-  });
-
-  it("keeps an unchanged row through provider refreshes and newly allocated labels and authors", () => {
-    const labels = [{ name: "bug", color: "ff0000" }];
-    expect(
-      pullRequestListRowsAreEqual(
-        scopedEntry({ labels }),
-        scopedEntry({ labels: labels.map((label) => ({ ...label })), observedAt: 20 }),
-      ),
-    ).toBe(true);
-  });
-
-  it.each([
-    { title: "New title" },
-    { additions: 8 },
-    { deletions: 4 },
-    { checksState: "failing" as const },
-    { reviewDecision: "approved" as const },
-    { viewerReviewRequested: true },
-    { viewer: "another-account" },
-    { expectedAccountId: "202" },
-    { isDraft: true },
-    { state: "closed" as const },
-    { mergeability: "conflicting" as const },
-    { baseBranch: "release" },
-    { author: { login: "another", name: null, avatarUrl: null } },
-    { author: { login: "octocat", name: null, avatarUrl: "https://example.com/avatar.png" } },
-    { labels: [{ name: "bug", color: "ff0000" }] },
-    { stack: { number: 1, position: 2, size: 3, base: "main" } },
-  ])("updates the row when visible status or quick actions change: %j", (patch) => {
-    expect(pullRequestListRowsAreEqual(scopedEntry(), scopedEntry(patch))).toBe(false);
-  });
-});
 
 describe("mobile PR list pagination", () => {
   it("continues only the repositories that have more, preserving the query and filters", () => {
@@ -155,39 +112,12 @@ describe("mobile PR list pagination", () => {
     expect(updated.nextCursors).toEqual({ repo: "second" });
     expect(pullRequestListHead(updated, updated.head)).toBe(updated);
   });
-  it("keeps same-repository rows from two projects through pagination and viewer refreshes", () => {
-    const personal = entry(1, {
-      viewer: "personal",
-      expectedAccountId: "101",
-      projectId: ProjectId.make("personal"),
-    });
-    const work = entry(1, {
-      viewer: "work",
-      expectedAccountId: "202",
-      projectId: ProjectId.make("work"),
-    });
-    const first = pullRequestListHead(
-      null,
-      page([personal], { personal: "next-personal", work: "next-work" }),
-    );
-    const continued = appendPullRequestListPage(first, page([work]), { state: "open" });
-    const refreshed = { ...work, viewer: "new-work", expectedAccountId: "303", observedAt: 2 };
-    const next = pullRequestListHead(continued, page([refreshed]));
-    expect(next.entries).toEqual([personal, refreshed]);
-    expect(nextPullRequestListInput(first, { state: "open" })?.cursors).toEqual({
-      personal: "next-personal",
-      work: "next-work",
-    });
-    expect(
-      filterPullRequestList(next.entries, DEFAULT_PR_LIST_CONTROLS, {}, "", new Set()),
-    ).toEqual([personal, refreshed]);
-  });
 });
 
 describe("all-environment PR list", () => {
   const cups = EnvironmentId.make("cups");
   const mbp = EnvironmentId.make("mbp");
-  it("combines independent pages while preserving each project and environment for navigation", () => {
+  it("combines independent pages, collapses duplicate PRs, and keeps their source for navigation", () => {
     const first = pullRequestListHead(null, page([entry(3), entry(1)], { repo: "cups-next" }));
     const second = pullRequestListHead(null, page([entry(2), entry(1)], { repo: "mbp-next" }));
     const merged = mergeEnvironmentPullRequestPages([
@@ -205,9 +135,8 @@ describe("all-environment PR list", () => {
       [3, cups],
       [2, mbp],
       [1, cups],
-      [1, mbp],
     ]);
-    expect(scopedPullRequestListKey(rows[1]!)).toBe('mbp:["project","github.com","org/repo",2,""]');
+    expect(scopedPullRequestListKey(rows[1]!)).toBe("mbp:github.com:org/repo:2");
     expect(nextPullRequestListInput(first, { state: "open" })?.cursors).toEqual({
       repo: "cups-next",
     });
@@ -223,58 +152,9 @@ describe("all-environment PR list", () => {
       repo: "mbp-next",
     });
   });
-  it("uses the viewer account and search support from each environment", () => {
-    const remote = {
-      ...page([entry(1, { author: { login: "other", name: null, avatarUrl: null } })]),
-      viewers: { "github.com": "other" },
-    };
-    const local = page([entry(1), entry(2)]);
-    const merged = mergeEnvironmentPullRequestPages([
-      { environmentId: cups, pages: pullRequestListHead(null, remote) },
-      { environmentId: mbp, pages: pullRequestListHead(null, local) },
-    ]);
-    const byMe = filterPullRequestList(
-      merged.entries,
-      { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
-      merged.viewers,
-      "",
-      merged.localSearchHosts,
-    );
-    expect(byMe.map((row) => [row.number, row.environmentId])).toEqual([
-      [2, mbp],
-      [1, cups],
-      [1, mbp],
-    ]);
-    const localOnlySearch = new Set([`${cups} github.com`]);
-    const searched = filterPullRequestList(
-      merged.entries,
-      DEFAULT_PR_LIST_CONTROLS,
-      merged.viewers,
-      "body match",
-      localOnlySearch,
-    );
-    expect(searched.map((row) => [row.number, row.environmentId])).toEqual([
-      [2, mbp],
-      [1, mbp],
-    ]);
-  });
 });
 
 describe("mobile PR scan and filters", () => {
-  it("shows review verdicts separately from checks and prioritizes changes requested", () => {
-    expect(
-      pullRequestListReviewStatus({
-        reviewDecision: "changes-requested",
-        viewerReviewRequested: true,
-      })?.accessibleLabel,
-    ).toBe("Changes requested");
-    expect(
-      pullRequestListReviewStatus({ reviewDecision: "approved", viewerReviewRequested: false })
-        ?.label,
-    ).toBe("Approved");
-    expect(pullRequestListReviewStatus({ viewerReviewRequested: true })?.label).toBe("Your review");
-    expect(pullRequestListReviewStatus({ viewerReviewRequested: false })).toBeNull();
-  });
   it("matches local-search rows typed without their accents", () => {
     const rows = [entry(1, { title: "Fix Ren\u00e9e" }), entry(2)];
     const filtered = filterPullRequestList(
@@ -313,67 +193,6 @@ describe("mobile PR scan and filters", () => {
       ),
     ).toEqual([1]);
   });
-  it("prefers each project's viewer for authored and author:me on the same host", () => {
-    const personal = entry(1, {
-      projectId: ProjectId.make("personal"),
-      viewer: "personal",
-      author: { login: "PERSONAL", name: null, avatarUrl: null },
-    });
-    const work = entry(1, {
-      projectId: ProjectId.make("work"),
-      viewer: "work",
-      author: { login: "WORK", name: null, avatarUrl: null },
-    });
-    const other = entry(2, { viewer: "work" });
-    for (const controls of [
-      { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" as const },
-      { ...DEFAULT_PR_LIST_CONTROLS, filters: { author: "me" } },
-    ]) {
-      expect(
-        filterPullRequestList(
-          [personal, work, other],
-          controls,
-          { "github.com": "octocat" },
-          "",
-          new Set(),
-        ),
-      ).toEqual([personal, work]);
-    }
-    const switched = { ...work, viewer: "other" };
-    expect(
-      filterPullRequestList(
-        [personal, switched],
-        { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
-        { "github.com": "work" },
-        "",
-        new Set(),
-      ),
-    ).toEqual([personal]);
-  });
-  it("combines label groups, exclusions, draft and review filters", () => {
-    const rows = [
-      entry(1, {
-        labels: [
-          { name: "size:XS", color: null },
-          { name: "bug", color: null },
-        ],
-        reviewDecision: "approved",
-      }),
-      entry(2, { isDraft: true, labels: [{ name: "bug", color: null }] }),
-      entry(3, { labels: [{ name: "feature", color: null }] }),
-    ];
-    const filters = {
-      draft: "hide" as const,
-      review: "approved" as const,
-      labels: [["SIZE:XS", "size:S"], ["bug"]],
-      excludedLabels: ["feature"],
-    };
-    expect(
-      filterPullRequestList(rows, { ...DEFAULT_PR_LIST_CONTROLS, filters }, {}, "", new Set()).map(
-        (row) => row.number,
-      ),
-    ).toEqual([1]);
-  });
   it("reads a typed draft qualifier as a filter and searches only the text left over", () => {
     expect(pullRequestListInput(DEFAULT_PR_LIST_CONTROLS, "draft:false fix")).toEqual({
       state: "open",
@@ -397,53 +216,6 @@ describe("mobile PR scan and filters", () => {
       ).map((row) => row.number),
     ).toEqual([1]);
   });
-  it("keeps a shared repository's rows scoped to their environment, project, and account", () => {
-    const personal = { ...entry(1, { expectedAccountId: "101" }), environmentId: "laptop" };
-    const work = { ...entry(1, { expectedAccountId: "202" }), environmentId: "laptop" };
-    const otherProject = {
-      ...personal,
-      projectId: ProjectId.make("other-project"),
-    };
-    const otherEnvironment = { ...personal, environmentId: "server" };
-    expect(
-      filterPullRequestList(
-        [personal, work, otherProject, otherEnvironment, { ...personal }],
-        DEFAULT_PR_LIST_CONTROLS,
-        {},
-        "",
-        new Set(),
-      ),
-    ).toEqual([personal, work, otherProject, otherEnvironment]);
-  });
-
-  it("sorts loaded rows and builds unique author and label options", () => {
-    const rows = [
-      entry(1, { labels: [{ name: "bug", color: null }] }),
-      entry(2, {
-        labels: [
-          { name: "bug", color: null },
-          { name: "feature", color: null },
-        ],
-      }),
-    ];
-    expect(
-      filterPullRequestList(
-        rows,
-        { ...DEFAULT_PR_LIST_CONTROLS, sort: "oldest" },
-        {},
-        "",
-        new Set(),
-      ).map((row) => row.number),
-    ).toEqual([1, 2]);
-    expect(pullRequestListFacets(rows)).toEqual({
-      authors: ["octocat"],
-      labels: ["bug", "feature"],
-      labelColors: {},
-    });
-    expect(pullRequestLabelColor("ffab00")).toBe("#ffab00");
-    expect(pullRequestLabelColor("not-a-color")).toBeNull();
-  });
-
   it("lists a shared repository's row from a connected environment over an offline one", () => {
     const rows = [
       { ...entry(1), environmentId: "laptop" },

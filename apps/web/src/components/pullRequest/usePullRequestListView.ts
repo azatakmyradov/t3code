@@ -1,4 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import {
+  pullRequestProjectRefKey,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+  pullRequestProjectQueries,
+  type PullRequestHostAvailability,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   boundPullRequestFilters,
@@ -21,30 +28,23 @@ import {
   applyPullRequestOverrides,
   findProjectForRepository,
   findScopedProject,
-  hasPullRequestDiffStat,
   matchesPullRequestFilters,
+  readPullRequestDiffStat,
   pullRequestEntryKey,
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
-  pullRequestProjectRefKey,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   sortPullRequestGroups,
   withDiffStat,
-  type EnvironmentPullRequestEntry,
-  type MergedPullRequestList,
   type PullRequestDiffStats,
   type PullRequestGroup,
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
 import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
-import {
-  pullRequestProjectQueries,
-  type PullRequestHostAvailability,
-} from "./pullRequestProjectAssignment.logic";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
 import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 
@@ -57,7 +57,6 @@ export interface PullRequestsSearch extends PullRequestListPreferences {
   readonly number?: number | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   readonly selectedHost?: string | undefined;
-  readonly selectedAccountId?: string | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
 }
 
@@ -174,7 +173,6 @@ export function usePullRequestScope(
           projectId: selectedProject.id,
           ...(selectedUrl ? { url: selectedUrl, revealUrl: selectedUrl } : {}),
           ...(selectedHost ? { host: selectedHost } : {}),
-          ...(search.selectedAccountId ? { expectedAccountId: search.selectedAccountId } : {}),
         }
       : null;
   const expectedHosts = (() => {
@@ -362,7 +360,9 @@ export function usePullRequestDisplayGroups({
       enriched,
       sort,
       text,
-      (entry) => entry.additions + entry.deletions > 0 || hasPullRequestDiffStat(entry, statsByRow),
+      (entry) =>
+        entry.additions + entry.deletions > 0 ||
+        readPullRequestDiffStat(statsByRow, entry) !== undefined,
       involvement,
     );
   })();

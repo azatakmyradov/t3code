@@ -1,4 +1,3 @@
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
 import { useAtomValue } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
@@ -34,16 +33,12 @@ export function pullRequestPanelReference(target: {
   readonly projectId: ProjectId;
   readonly repository: string;
   readonly number: number;
-  readonly expectedAccountId?: string | undefined;
   readonly host?: string | undefined;
 }): PullRequestRef {
   return {
     projectId: target.projectId,
     repository: target.repository,
     number: target.number,
-    ...(target.expectedAccountId === undefined
-      ? {}
-      : { expectedAccountId: target.expectedAccountId }),
     ...(target.host ? { host: target.host } : {}),
   };
 }
@@ -71,8 +66,8 @@ export function internPullRequestReference(reference: PullRequestRef): PullReque
   return reference;
 }
 
-function pullRequestRefKey(reference: PullRequestRef) {
-  return pullRequestReviewKey(reference);
+export function pullRequestRefKey(reference: PullRequestRef) {
+  return `${reference.projectId}:${reference.host ?? ""}:${reference.repository}#${reference.number}`;
 }
 
 /**

@@ -21,7 +21,7 @@ const projects = [
 
 const nativePullRequestDestination = (
   url: string,
-  linkContext: Parameters<typeof destination>[1],
+  linkContext: typeof context | null,
   linkProjects: typeof projects,
   configLoaded: Parameters<typeof destination>[3] = () => true,
 ) => destination(url, linkContext, linkProjects, configLoaded);
@@ -64,31 +64,5 @@ describe("native PR entry points", () => {
     expect(
       nativePullRequestDestination("https://github.com/org/repo/pull/12", null, projects),
     ).toBeNull();
-  });
-});
-
-it("preserves a selected account for same-host links without leaking it to another host", () => {
-  const guarded = { ...context, host: "GitHub.COM", expectedAccountId: "101" };
-  expect(
-    nativePullRequestDestination("https://github.com/other/repo/pull/42", guarded, projects),
-  ).toEqual({
-    ...context,
-    host: "github.com",
-    repository: "other/repo",
-    number: 42,
-    expectedAccountId: "101",
-  });
-  expect(
-    nativePullRequestDestination(
-      "https://git.example/other/repo/-/merge_requests/42",
-      guarded,
-      projects,
-    ),
-  ).toEqual({
-    ...context,
-    projectId: "gitlab",
-    host: "git.example",
-    repository: "other/repo",
-    number: 42,
   });
 });

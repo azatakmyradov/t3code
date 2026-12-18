@@ -3,10 +3,8 @@ import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-r
 import {
   nativePullRequestDestination,
   pullRequestCandidateForIssueLink,
-  type PullRequestNavigationContext,
 } from "../lib/pullRequestNavigation";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { useCallback } from "react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
@@ -27,7 +25,7 @@ function takeLatestPress(): () => boolean {
   return () => press === latestPress;
 }
 
-type PullRequestContext = PullRequestNavigationContext;
+type PullRequestContext = { readonly environmentId: string; readonly projectId: string };
 
 // Avoid useRoute so layouts without route context can open any thread's pull requests.
 export function useNavigateToPullRequest(options?: { readonly replace?: boolean }) {
@@ -97,6 +95,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
         scope: issue.ref.scope,
         issueKey: issue.ref.key,
+        url,
       };
       if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
       else navigation.dispatch(StackActions.push("Issue", issueParams));
@@ -114,15 +113,13 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
 
 export function useOpenPullRequest(options?: {
   readonly replace?: boolean;
-  readonly context?: PullRequestNavigationContext;
+  readonly context?: PullRequestContext;
 }) {
   const route = useRoute();
   const routeContext = route.params as
     | {
         environmentId?: string | string[];
         projectId?: string | string[];
-        host?: string | string[];
-        expectedAccountId?: string | string[];
         threadId?: string | string[];
       }
     | undefined;
@@ -139,23 +136,12 @@ export function useOpenPullRequest(options?: {
   );
   const projectId =
     options?.context?.projectId ?? first(routeContext?.projectId) ?? thread?.projectId;
-  const host = options?.context?.host ?? first(routeContext?.host);
-  const expectedAccountId =
-    options?.context?.expectedAccountId ?? first(routeContext?.expectedAccountId);
   const navigateToPullRequest = useNavigateToPullRequest({ replace: options?.replace });
-  return useCallback(
-    (url: string) =>
-      navigateToPullRequest(
-        url,
-        environmentId && projectId
-          ? {
-              environmentId: String(environmentId),
-              projectId: String(projectId),
-              host,
-              expectedAccountId,
-            }
-          : null,
-      ),
-    [environmentId, projectId, host, expectedAccountId, navigateToPullRequest],
-  );
+  return (url: string) =>
+    navigateToPullRequest(
+      url,
+      environmentId && projectId
+        ? { environmentId: String(environmentId), projectId: String(projectId) }
+        : null,
+    );
 }

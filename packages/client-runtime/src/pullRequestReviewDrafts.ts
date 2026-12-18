@@ -27,7 +27,6 @@ export function pullRequestReviewKey(params: {
   readonly host?: string | undefined;
   readonly repository: string;
   readonly number: number;
-  readonly expectedAccountId?: string | undefined;
 }) {
   return JSON.stringify([
     params.environmentId,
@@ -35,7 +34,6 @@ export function pullRequestReviewKey(params: {
     params.host ?? "",
     params.repository,
     params.number,
-    ...(params.expectedAccountId ? [params.expectedAccountId] : []),
   ]);
 }
 export const ReviewDraftDocument = Schema.Struct({

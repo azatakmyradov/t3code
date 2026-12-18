@@ -1,4 +1,5 @@
 import { isCommitSha, normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   diffFileSection,
   truncateLongDiffLines,
@@ -153,6 +154,8 @@ import {
   type ProviderRemarkCursor,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
+  type ProviderArtifacts,
+  type ProviderArtifactsInput,
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
@@ -379,27 +382,55 @@ const isGitHubServerError = (error: unknown): boolean =>
 const isMissingPullRef = ({ path, type }: GraphQLClientError.GraphQLError): boolean =>
   type === "NOT_FOUND" && path?.join(".") === "repository.pullRequest.baseRef.compare";
 
+const isIndex = (segment: unknown) =>
+  typeof segment === "number" && Number.isInteger(segment) && segment >= 0;
+
+const isRefusedRequestedReviewer = ({ path, type }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  path?.length === 6 &&
+  path[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "reviewRequests" &&
+  path[3] === "nodes" &&
+  isIndex(path[4]) &&
+  path[5] === "requestedReviewer";
+
+// GitHub can deny access to the whole connection or to each check while still exposing the rollup.
+const isRefusedCheckContext = ({ path, type, message }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  (message === "Resource not accessible by personal access token" ||
+    message === "Resource not accessible by integration") &&
+  (path?.length === 8 || (path?.length === 10 && path[8] === "nodes" && isIndex(path[9]))) &&
+  path[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "commits" &&
+  path[3] === "nodes" &&
+  isIndex(path[4]) &&
+  path[5] === "commit" &&
+  path[6] === "statusCheckRollup" &&
+  path[7] === "contexts";
+
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
   error.reason.status === 200 &&
   // A missing pull ref can come along; the retried read tolerates it.
-  error.reason.errors.every((graphQlError) => {
-    const { path, type } = graphQlError;
-    return (
-      isMissingPullRef(graphQlError) ||
-      (type === "FORBIDDEN" &&
-        path?.length === 6 &&
-        path[0] === "repository" &&
-        path[1] === "pullRequest" &&
-        path[2] === "reviewRequests" &&
-        path[3] === "nodes" &&
-        typeof path[4] === "number" &&
-        Number.isInteger(path[4]) &&
-        path[4] >= 0 &&
-        path[5] === "requestedReviewer")
-    );
-  });
+  error.reason.errors.every(
+    (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
+  );
+
+const isRefusedCheckContexts = <E>(
+  error: E,
+): error is E &
+  GraphQLClientError.GraphQLClientError & { readonly reason: GraphQLClientError.ResponseError } =>
+  isGraphQlClientError(error) &&
+  error.reason._tag === "ResponseError" &&
+  (error.reason.status === 200 || error.reason.status === 403) &&
+  error.reason.errors.some(isRefusedCheckContext) &&
+  error.reason.errors.every(
+    (entry) =>
+      isRefusedCheckContext(entry) || isRefusedRequestedReviewer(entry) || isMissingPullRef(entry),
+  );
 
 const isMissingPullRefOnly = <E>(
   error: E,
@@ -702,6 +733,10 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestStack | null, GitHubPullRequestApiError>;
 
+    readonly getPullRequestArtifacts: (
+      input: ProviderArtifactsInput,
+    ) => Effect.Effect<ProviderArtifacts, GitHubPullRequestApiError>;
+
     readonly getPullRequestConversation: (
       input: {
         readonly cwd: string;
@@ -866,14 +901,12 @@ export class GitHubPullRequestApi extends Context.Service<
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
     readonly readCheckLogs: (input: {
-      readonly cwd: string;
       readonly host: string;
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
       readonly tailLines: number;
     }) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, GitHubPullRequestApiError>;
     readonly rerunChecks: (input: {
-      readonly cwd: string;
       readonly host: string;
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
@@ -1009,6 +1042,23 @@ interface LocatedCheckJob {
   readonly runId: number | null;
   readonly detail: string | null;
 }
+
+const ARTIFACT_BODY_CHARS = 32_000;
+const ARTIFACT_HTML_BYTES = 2 * 1024 * 1024;
+const ARTIFACT_PAGE_BYTES = 64 * 1024 * 1024;
+const decodeArtifacts = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      number: PositiveInt,
+      name: Schema.String,
+      type: Schema.String,
+      body: Schema.String,
+      commit_oid: Schema.NullOr(Schema.String),
+      updated_at: Schema.String,
+      updated_by_actor: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+    }),
+  ),
+);
 
 function parseRepositorySelector(value: string): {
   readonly owner: string;
@@ -1229,9 +1279,9 @@ export const make = Effect.gen(function* () {
         token,
         fingerprint: key,
         source,
-      } = yield* input.repository === undefined
-        ? api.credential(host, { cwd: input.cwd })
-        : appAccess.credentialFor(host, input.repository, { cwd: input.cwd });
+      } = input.repository === undefined
+        ? yield* api.credential(host)
+        : yield* appAccess.credentialFor(host, input.repository);
       const credential = {
         host,
         token,
@@ -1252,15 +1302,9 @@ export const make = Effect.gen(function* () {
               const cached = routingIdentities.get(key);
               if (cached !== undefined && now - cached.at < 10 * 60_000)
                 return { ...credential, ...cached.value };
-              // Pin this read so an auth switch cannot poison its cache entry.
+              // Pin verification so an auth switch cannot poison its cache entry.
               const identity = yield* api
-                .rest({
-                  host,
-                  credentialContext: { cwd: input.cwd },
-                  operation: "getRoutingIdentity",
-                  path: "user",
-                  allowReserve: true,
-                })
+                .rest({ host, operation: "getRoutingIdentity", path: "user", allowReserve: true })
                 .pipe(
                   Effect.flatMap((response) =>
                     decodeRoutingIdentity(response.body).pipe(Effect.mapError(unavailable)),
@@ -1272,7 +1316,6 @@ export const make = Effect.gen(function* () {
                       const { viewer } = yield* client.RoutingIdentityViewer({}).pipe(
                         GitHubGraphQlClient.call({
                           host,
-                          credentialContext: { cwd: input.cwd },
                           operation: "getRoutingIdentity",
                           allowReserve: true,
                         }),
@@ -1352,7 +1395,6 @@ export const make = Effect.gen(function* () {
       effect.pipe(
         GitHubGraphQlClient.call({
           host: input.host,
-          credentialContext: { cwd: input.cwd },
           operation: input.operation,
           ...(input.onResponseDate && { onResponseDate: input.onResponseDate }),
           ...(input.allowReserve === true ? { allowReserve: true } : {}),
@@ -1499,12 +1541,7 @@ export const make = Effect.gen(function* () {
   /** A REST read whose JSON answer is decoded the same way. */
   const restRead = <A>(input: RestReadInput<A>): Effect.Effect<A, GitHubPullRequestApiError> =>
     api
-      .rest({
-        host: input.host,
-        credentialContext: { cwd: input.cwd },
-        operation: input.operation,
-        path: input.path,
-      })
+      .rest({ host: input.host, operation: input.operation, path: input.path })
       .pipe(
         Effect.flatMap((response) =>
           decodeWith(input.cwd, input.operation, input.decode, response.body),
@@ -1525,13 +1562,12 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host, { cwd: input.cwd });
+    const { token, fingerprint } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
     const response = yield* api
       .rest({
         host,
-        credentialContext: { cwd: input.cwd },
         operation: input.operation,
         path: input.path,
         ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
@@ -1568,7 +1604,6 @@ export const make = Effect.gen(function* () {
     return api
       .rest({
         host: input.host,
-        credentialContext: { cwd: input.cwd },
         operation: "getPullRequestDiff",
         path:
           input.commit === undefined
@@ -1619,7 +1654,6 @@ export const make = Effect.gen(function* () {
       const { owner, name } = parseRepositorySelector(input.repository);
       const refsResponse = yield* api.rest({
         host: input.host,
-        credentialContext: { cwd: input.cwd },
         operation: "getPullRequestDiffFileContents",
         path:
           input.commit === undefined
@@ -1659,7 +1693,6 @@ export const make = Effect.gen(function* () {
           ? yield* api
               .rest({
                 host: input.host,
-                credentialContext: { cwd: input.cwd },
                 operation: "getPullRequestDiffFileContents",
                 path: `repos/${owner}/${name}/compare/${baseRef}...${headRef}?per_page=1&page=2`,
                 timeout: DIFF_TIMEOUT,
@@ -1680,7 +1713,6 @@ export const make = Effect.gen(function* () {
         api
           .rest({
             host: input.host,
-            credentialContext: { cwd: input.cwd },
             operation: "getPullRequestDiffFileContents",
             accept: "application/vnd.github.raw+json",
             path: `repos/${owner}/${name}/contents/${filePath
@@ -1717,6 +1749,12 @@ export const make = Effect.gen(function* () {
   /** Older Enterprise servers may lack `isRequired`. */
   const asksRequired = (host: string) => host.toLowerCase() === "github.com";
 
+  /** GitHub Enterprise Cloud (`*.ghe.com`) has merge queues like github.com. */
+  const asksMergeQueue = (host: string) => {
+    const normalized = normalizeHost(host);
+    return normalized === "github.com" || normalized.endsWith(".ghe.com");
+  };
+
   /**
    * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
    * its first hundred. Each page names the head it read, so a push mid-walk fails rather than
@@ -1724,23 +1762,19 @@ export const make = Effect.gen(function* () {
    */
   const readAllCheckContexts = Effect.fn("GitHubPullRequestApi.readAllCheckContexts")(function* (
     input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
-    allowReserve: boolean,
     first: NonNullable<ReturnType<typeof toPullRequestCheckContextsPage>>,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const target = { ...input, operation: "getPullRequestDetail", allowReserve };
     const contexts = [...first.contexts];
     let after = first.nextCursor;
     for (let page = 1; after !== null && page < CHECK_CONTEXT_PAGES; page++) {
-      const result = yield* client
-        .PullRequestCheckContexts({
-          owner,
-          name,
-          number: input.number,
-          required: asksRequired(input.host),
-          after,
-        })
-        .pipe(graphql(target));
+      const result = yield* client.PullRequestCheckContexts({
+        owner,
+        name,
+        number: input.number,
+        required: asksRequired(input.host),
+        after,
+      });
       const next = toPullRequestCheckContextsPage(result);
       if (next === null || next.headSha !== first.headSha) {
         return yield* readError(
@@ -1763,15 +1797,20 @@ export const make = Effect.gen(function* () {
     timeToLive: "10 minutes",
     lookup: (_key: string) => Effect.void,
   });
+  const refusalKey = Effect.fn("GitHubPullRequestApi.refusalKey")(function* (input: {
+    readonly host: string;
+    readonly repository: string;
+  }) {
+    const host = normalizeHost(input.host);
+    const { fingerprint } = yield* api.credential(host);
+    return `${fingerprint}\0${host}\0${input.repository.toLowerCase()}`;
+  });
   const readRequestedReviewers = Effect.fn("GitHubPullRequestApi.readRequestedReviewers")(
     function* <A, E, R>(
-      input: { readonly host: string; readonly repository: string; readonly number: number },
+      key: string,
       wanted: number,
       read: (requestedReviewers: number) => Effect.Effect<A, E, R>,
     ) {
-      const host = normalizeHost(input.host);
-      const { fingerprint } = yield* api.credential(host);
-      const key = `${fingerprint}\0${host}\0${input.repository.toLowerCase()}\0${input.number}`;
       if (yield* Cache.has(refusedReviewers, key)) return yield* read(0);
       return yield* read(wanted).pipe(
         Effect.catchIf(isRefusedRequestedReviewersOnly, () =>
@@ -1837,11 +1876,26 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = (input) => {
+  // Checks access applies to the repository. A hidden reviewer only affects its pull request.
+  const refusedChecks = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "10 minutes",
+    lookup: (_key: string) => Effect.void,
+  });
+
+  const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestDetail",
+  )(function* (input) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const operation = "getPullRequestDetail";
+    const target = {
+      ...input,
+      operation: "getPullRequestDetail",
+      allowReserve: yield* SourceControlRateLimit.Interactive,
+    };
     const githubDotCom = input.host.toLowerCase() === "github.com";
-    const read = (requestedReviewers: number) => {
+    const key = yield* refusalKey(input);
+    const reviewerKey = `${key}\0${input.number}`;
+    const readCore = (detailedChecks: boolean, requestedReviewers: number) => {
       const variables = {
         owner,
         name,
@@ -1849,7 +1903,8 @@ export const make = Effect.gen(function* () {
         headRef: `refs/pull/${input.number}/head`,
         required: asksRequired(input.host),
         requestedReviewers,
-        mergeQueue: githubDotCom,
+        detailedChecks,
+        mergeQueue: asksMergeQueue(input.host),
       };
       return githubDotCom
         ? client
@@ -1859,48 +1914,45 @@ export const make = Effect.gen(function* () {
             .PullRequestCoreEnterprise(variables)
             .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
     };
-    return SourceControlRateLimit.Interactive.pipe(
-      Effect.flatMap((allowReserve) =>
-        readRequestedReviewers(input, 100, read).pipe(
-          graphql({ ...input, operation, allowReserve }),
-          Effect.flatMap((result: PullRequestCore.Result) =>
-            found({ ...input, operation })(toPullRequestCore(result)).pipe(
-              Effect.filterOrElse(
-                (core) => !core.checksTruncated,
-                (core) =>
-                  readAllCheckContexts(
-                    input,
-                    allowReserve,
-                    toPullRequestCheckContextsPage(result)!,
-                  ).pipe(
-                    Effect.map((all) => ({
-                      ...core,
-                      ...pullRequestChecksFromContexts(all.contexts),
-                      checksTruncated: all.truncated,
-                    })),
-                  ),
-              ),
-              Effect.flatMap((core) => {
-                const repository = result.repository;
-                const pr = repository?.pullRequest;
-                if (!githubDotCom || repository == null || pr == null) return Effect.succeed(core);
-                return readPullRequestMergeCapabilities(
-                  { ...input, operation, allowReserve },
-                  repository,
-                  pr,
-                ).pipe(
-                  Effect.map((mergeCapabilities) => ({
-                    ...core,
-                    viewerAccess: { ...core.viewerAccess, mergeCapabilities },
-                  })),
-                );
-              }),
-            ),
+    const read = Effect.fn("GitHubPullRequestApi.readCoreWithChecks")(function* (
+      detailedChecks: boolean,
+    ) {
+      const result: PullRequestCore.Result = yield* readRequestedReviewers(
+        reviewerKey,
+        100,
+        (requestedReviewers) => readCore(detailedChecks, requestedReviewers),
+      );
+      let core = yield* found(target)(toPullRequestCore(result));
+      if (core.checksTruncated) {
+        const all = yield* readAllCheckContexts(input, toPullRequestCheckContextsPage(result)!);
+        core = {
+          ...core,
+          ...pullRequestChecksFromContexts(all.contexts),
+          checksTruncated: all.truncated,
+        };
+      }
+      return { core, repository: result.repository };
+    });
+
+    const detail = (yield* Cache.has(refusedChecks, key))
+      ? read(false)
+      : read(true).pipe(
+          Effect.catchIf(isRefusedCheckContexts, (error) =>
+            Effect.gen(function* () {
+              yield* Cache.set(refusedChecks, key, undefined);
+              if (error.reason.errors.some(isRefusedRequestedReviewer)) {
+                yield* Cache.set(refusedReviewers, reviewerKey, undefined);
+              }
+              return yield* read(false);
+            }),
           ),
-        ),
-      ),
-    );
-  };
+        );
+    const { core, repository } = yield* detail.pipe(graphql(target));
+    const pr = repository?.pullRequest;
+    if (!githubDotCom || repository == null || pr == null) return core;
+    const mergeCapabilities = yield* readPullRequestMergeCapabilities(target, repository, pr);
+    return { ...core, viewerAccess: { ...core.viewerAccess, mergeCapabilities } };
+  });
 
   const workflowApprovalLimit = 1_000;
   const workflowApprovalReadError = (cwd: string, cause: unknown) =>
@@ -2080,7 +2132,6 @@ export const make = Effect.gen(function* () {
   > =>
     effect.pipe(
       Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
-        credentialContext: { cwd: input.cwd },
         host: input.host,
         operation: input.operation,
       }),
@@ -2154,7 +2205,7 @@ export const make = Effect.gen(function* () {
       const lookup = pullRequestLookup(input);
       if (lookup === null) return Effect.succeed(null);
       return GraphQLResolver.request(
-        { ...lookup, mergeQueue: input.host.toLowerCase() === "github.com" },
+        { ...lookup, mergeQueue: asksMergeQueue(input.host) },
         watchFingerprintResolver,
       ).pipe(
         Effect.map((result) => {
@@ -2303,7 +2354,6 @@ export const make = Effect.gen(function* () {
               { concurrency: "unbounded" },
             ).pipe(
               Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
-                credentialContext: { cwd: input.cwd },
                 host: input.host,
                 operation: "listPullRequestStackMemberships",
               }),
@@ -2501,6 +2551,41 @@ export const make = Effect.gen(function* () {
       linkGitHubPullRequestStack(input).pipe(Effect.provideService(GitHubRest.GitHubRest, api)),
     ),
 
+    getPullRequestArtifacts: Effect.fn("GitHubPullRequestApi.getPullRequestArtifacts")(
+      function* (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const operation = "getPullRequestArtifacts";
+        const commit = input.headSha ? `&commit_oid=${encodeURIComponent(input.headSha)}` : "";
+        const response = yield* api.rest({
+          host: input.host,
+          operation,
+          path: `repos/${owner}/${name}/pulls/${input.number}/artifacts?per_page=5&page=${input.page}${commit}`,
+          maxResponseBytes: ARTIFACT_PAGE_BYTES,
+        });
+        const rows = yield* decodeWith(input.cwd, operation, decodeArtifacts, response.body);
+        return {
+          items: rows.map((row) => ({
+            number: row.number,
+            name: row.name,
+            author: row.updated_by_actor?.login ?? null,
+            commitSha: row.commit_oid,
+            type: row.type,
+            updatedAt: row.updated_at,
+            body:
+              row.body.length > ARTIFACT_BODY_CHARS
+                ? Buffer.from(row.body.slice(0, ARTIFACT_BODY_CHARS)).toString()
+                : row.body,
+            truncated: row.body.length > ARTIFACT_BODY_CHARS,
+            markdown: row.type === "generic" && row.body.length <= 65_536 ? row.body : null,
+            ...(row.type === "embedded_html" && Buffer.byteLength(row.body) <= ARTIFACT_HTML_BYTES
+              ? { html: row.body }
+              : {}),
+          })),
+          hasNextPage: response.headers.link?.includes('rel="next"') ?? false,
+        };
+      },
+    ),
+
     getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(
       function* (input, cursor) {
         const { owner, name } = parseRepositorySelector(input.repository);
@@ -2674,7 +2759,6 @@ export const make = Effect.gen(function* () {
       const fullDiff = (maxResponseBytes: number) =>
         api.rest({
           host: input.host,
-          credentialContext: { cwd: input.cwd },
           operation: "getPullRequestDiff",
           path:
             input.commit === undefined
@@ -2781,7 +2865,7 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const target = { ...input, operation: "listReviewThreadComments" };
         const first: GitHubReviewThreadPage = yield* readRequestedReviewers(
-          input,
+          `${yield* refusalKey(input)}\0${input.number}`,
           50,
           (requestedReviewers) =>
             client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
@@ -2887,7 +2971,6 @@ export const make = Effect.gen(function* () {
       return api
         .rest({
           host: input.host,
-          credentialContext: { cwd: input.cwd },
           operation: "setReviewerRequest",
           method: input.requested ? "POST" : "DELETE",
           path: `repos/${owner}/${name}/pulls/${input.number}/requested_reviewers`,
@@ -2967,7 +3050,6 @@ export const make = Effect.gen(function* () {
         return api
           .rest({
             host: input.host,
-            credentialContext: { cwd: input.cwd },
             operation: "setLabels",
             method: "POST",
             path: issue,
@@ -2980,7 +3062,6 @@ export const make = Effect.gen(function* () {
         (label) =>
           api.rest({
             host: input.host,
-            credentialContext: { cwd: input.cwd },
             operation: "setLabels",
             method: "DELETE",
             path: `${issue}/${encodeURIComponent(label)}`,
@@ -3209,7 +3290,6 @@ export const make = Effect.gen(function* () {
                           ? api
                               .rest({
                                 host: input.host,
-                                credentialContext: { cwd: input.cwd },
                                 operation: "approveWorkflowRun",
                                 method: "POST",
                                 path: `repos/${owner}/${name}/actions/runs/${run.id}/approve`,
@@ -3380,12 +3460,7 @@ export const make = Effect.gen(function* () {
       const { owner, name } = parseRepositorySelector(input.repository);
       const readCheckRun = <A, E>(path: string, decode: (body: string) => Effect.Effect<A, E>) =>
         api
-          .rest({
-            host: input.host,
-            credentialContext: { cwd: input.cwd },
-            operation: "readCheckRun",
-            path,
-          })
+          .rest({ host: input.host, operation: "readCheckRun", path })
           .pipe(Effect.flatMap((response) => decode(response.body)));
       // A job that never started (billing block, skipped) or whose log expired has no log;
       // its check run (an Actions job id is its check run id) says why.
@@ -3436,7 +3511,6 @@ export const make = Effect.gen(function* () {
           return api
             .rest({
               host: input.host,
-              credentialContext: { cwd: input.cwd },
               operation: "readCheckLog",
               path: `repos/${owner}/${name}/actions/jobs/${jobId}/logs`,
               maxResponseBytes: CHECK_LOG_MAX_BYTES,
@@ -3475,12 +3549,7 @@ export const make = Effect.gen(function* () {
           if (jobId === null)
             return Effect.succeed({ check, jobId, runId: null, detail: NOT_A_JOB });
           return api
-            .rest({
-              host: input.host,
-              credentialContext: { cwd: input.cwd },
-              operation: "readCheckJob",
-              path: `${root}/jobs/${jobId}`,
-            })
+            .rest({ host: input.host, operation: "readCheckJob", path: `${root}/jobs/${jobId}` })
             .pipe(
               Effect.flatMap((response) => decodeActionsJob(response.body)),
               Effect.map((job) => ({ check, jobId, runId: job.run_id, detail: null })),
@@ -3502,26 +3571,17 @@ export const make = Effect.gen(function* () {
         byRun.set(entry.runId, [...(byRun.get(entry.runId) ?? []), entry]);
       }
       const post = (path: string) =>
-        api
-          .rest({
-            host: input.host,
-            credentialContext: { cwd: input.cwd },
-            operation: "rerunChecks",
-            method: "POST",
-            path,
-          })
-          .pipe(
-            Effect.as<string | null>(null),
-            Effect.catchTags({
-              GitHubApiNotFoundError: (error) => Effect.succeed(error.withinRepository),
-              GitHubApiResponseError: (error) => Effect.succeed(error.message),
-            }),
-          );
+        api.rest({ host: input.host, operation: "rerunChecks", method: "POST", path }).pipe(
+          Effect.as<string | null>(null),
+          Effect.catchTags({
+            GitHubApiNotFoundError: (error) => Effect.succeed(error.withinRepository),
+            GitHubApiResponseError: (error) => Effect.succeed(error.message),
+          }),
+        );
       const failedJobsOf = (runId: number) =>
         api
           .rest({
             host: input.host,
-            credentialContext: { cwd: input.cwd },
             operation: "readRunJobs",
             path: `${root}/runs/${runId}/jobs?filter=latest&per_page=100`,
           })
@@ -3575,7 +3635,6 @@ export const make = Effect.gen(function* () {
       return api
         .rest({
           host: input.host,
-          credentialContext: { cwd: input.cwd },
           operation: "submitReview",
           method: "POST",
           path: `repos/${owner}/${name}/pulls/${input.number}/reviews`,

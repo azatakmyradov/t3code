@@ -11,12 +11,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
+import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { type M, getMessages, msg, useMessages } from "gt-react-native";
-import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   composerPullRequests,
@@ -30,20 +30,13 @@ import {
   nextPullRequestListInput,
   patchPullRequestListEntry,
   pullRequestListHead,
+  readPullRequestStat,
   shownPullRequestListPages,
   scopedPullRequestListKey,
+  withShownPullRequestStats,
   type EnvironmentPullRequestListEntry,
   type PullRequestListPages,
 } from "./pullRequestList";
-
-import {
-  mergePullRequestListStats,
-  pullRequestListStatKey,
-  pullRequestListStatRef,
-  pullRequestListStatRow,
-  type PullRequestListStatRow,
-  recordAnsweredPullRequestStats,
-} from "./pullRequestListStats";
 
 type ListTarget = { readonly environmentId: EnvironmentId; readonly input: PullRequestListInput };
 type Read = <A>(atom: Atom.Atom<A>) => A;
@@ -83,7 +76,7 @@ const sourcesFamily = Atom.family((key: string) => {
                   editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
-        stats: get(pullRequestListStatsFamily(target.environmentId)).stats,
+        stats: get(pullRequestListStatsFamily(target.environmentId)),
       };
     }),
   );
@@ -254,9 +247,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
                   pages: {
                     ...pages,
                     entries: pages.entries.map((entry) => {
-                      const stat = stats.get(
-                        pullRequestListStatKey({ ...entry, environmentId: target.environmentId }),
-                      );
+                      const stat = readPullRequestStat(stats.stats, entry);
                       return stat
                         ? { ...entry, additions: stat.additions, deletions: stat.deletions }
                         : entry;
@@ -273,89 +264,62 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     key: string;
     rows: readonly EnvironmentPullRequestListEntry[];
   }>({ key: scopeKey, rows: [] });
-  const onViewableItemsChanged = useCallback(
-    ({
-      viewableItems,
-    }: {
-      viewableItems: readonly { item: EnvironmentPullRequestListEntry; isViewable: boolean }[];
-    }) => {
-      const rows = viewableItems.filter((token) => token.isViewable).map((token) => token.item);
-      setVisible((previous) =>
-        previous.key === scopeKey &&
-        previous.rows.map(pullRequestListStatKey).join() === rows.map(pullRequestListStatKey).join()
-          ? previous
-          : { key: scopeKey, rows },
-      );
-    },
-    [scopeKey],
-  );
-  const currentRows = new Map(
-    data.entries.map((entry) => [scopedPullRequestListKey(entry), entry]),
-  );
+  const onViewableItemsChanged = ({
+    viewableItems,
+  }: {
+    viewableItems: readonly { item: EnvironmentPullRequestListEntry; isViewable: boolean }[];
+  }) => {
+    const rows = viewableItems.filter((token) => token.isViewable).map((token) => token.item);
+    setVisible((previous) =>
+      previous.key === scopeKey &&
+      previous.rows.map(scopedPullRequestListKey).join() ===
+        rows.map(scopedPullRequestListKey).join()
+        ? previous
+        : { key: scopeKey, rows },
+    );
+  };
   const visibleRows =
-    visible.key === scopeKey && visible.rows.length
-      ? visible.rows.flatMap((entry) => {
-          const current = currentRows.get(scopedPullRequestListKey(entry));
-          return current ? [current] : [];
-        })
-      : data.entries.slice(0, 8);
+    visible.key === scopeKey && visible.rows.length ? visible.rows : data.entries.slice(0, 8);
+  // Visible rows carry the cached-answer overlay below. Decide which still need stats on the rows
+  // without it, so a cached answer shown offline does not unmount the query that holds it.
+  const withoutCachedOverlay = new Map(
+    data.entries.map((row) => [scopedPullRequestListKey(row), row]),
+  );
   const statsKey = JSON.stringify(
     targets.flatMap(({ environmentId }) => {
-      const rows = visibleRows
-        .filter(
-          (row) =>
-            row.environmentId === environmentId &&
-            row.provider === "github" &&
-            row.additions + row.deletions === 0,
-        )
-        .map(pullRequestListStatRow);
-      return rows.length
-        ? [{ environmentId, input: { refs: rows.map(pullRequestListStatRef) }, rows }]
-        : [];
+      const refs = visibleRows
+        .filter((row) => {
+          const base = withoutCachedOverlay.get(scopedPullRequestListKey(row)) ?? row;
+          return row.environmentId === environmentId && base.additions + base.deletions === 0;
+        })
+        .map(({ projectId, host, repository, number }) => ({
+          projectId,
+          host,
+          repository,
+          number,
+        }));
+      return refs.length ? [{ environmentId, input: { refs } }] : [];
     }),
   );
   const statsAtom = useMemo(() => {
-    const queries: readonly (Parameters<typeof composerPullRequests.listStats>[0] & {
-      readonly rows: readonly PullRequestListStatRow[];
-    })[] = JSON.parse(statsKey);
+    const queries: readonly Parameters<typeof composerPullRequests.listStats>[0][] =
+      JSON.parse(statsKey);
     return Atom.make((get) =>
       queries.map((target) => ({
         environmentId: target.environmentId,
-        rows: target.rows,
-        input: target.input,
-        result: get(
-          composerPullRequests.listStats({
-            environmentId: target.environmentId,
-            input: target.input,
-          }),
-        ),
+        result: get(composerPullRequests.listStats(target)),
       })),
     );
   }, [statsKey]);
   const counts = useAtomValue(statsAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist answered stats in the external registry under the account and viewer that requested them.
-  useEffect(() => {
-    for (const { environmentId, result, rows, input } of counts) {
-      if (result._tag !== "Success" || result.waiting) continue;
-      registry.update(pullRequestListStatsFamily(environmentId), (previous) =>
-        recordAnsweredPullRequestStats(previous, input, rows, result.value.stats),
-      );
-    }
-  }, [registry, counts]);
+  // Server answers land in pullRequestListStatsFamily; these cover a cached answer, which is
+  // all an offline environment has. Scrolling makes a new stats query, which has no answer until
+  // its cached rows load, so each environment keeps the answer it showed until the new one lands.
+  const [shown, setShown] = useState({ counts, answers: answeredStats(counts, []) });
+  if (shown.counts !== counts) setShown({ counts, answers: answeredStats(counts, shown.answers) });
   const entries = useMemo(
-    () =>
-      data.entries.map((entry) => {
-        const stats = counts.flatMap(({ environmentId, result, rows }) => {
-          if (entry.environmentId !== environmentId || !AsyncResult.isSuccess(result)) return [];
-          const stat = mergePullRequestListStats(new Map(), rows, result.value.stats).get(
-            pullRequestListStatKey(entry),
-          );
-          return stat ? [stat] : [];
-        });
-        const stat = stats[0];
-        return stat ? { ...entry, additions: stat.additions, deletions: stat.deletions } : entry;
-      }),
-    [data.entries, counts],
+    () => withShownPullRequestStats(data.entries, shown.answers),
+    [data.entries, shown.answers],
   );
 
   const updateEntry = (
@@ -448,4 +412,33 @@ function requestErrors(results: readonly PromiseSettledResult<unknown>[], m: M) 
       )
       .join("\n") || null
   );
+}
+
+type StatsAnswer = {
+  readonly environmentId: EnvironmentId;
+  readonly stats: readonly PullRequestDiffStat[];
+};
+
+/** Each environment's newest stats answer, or the one it had while its query has none. */
+function answeredStats(
+  counts: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly result: AsyncResult.AsyncResult<
+      { readonly stats: readonly PullRequestDiffStat[] },
+      unknown
+    >;
+  }[],
+  previous: readonly StatsAnswer[],
+): readonly StatsAnswer[] {
+  const next = counts.flatMap(({ environmentId, result }) => {
+    const kept = previous.find((answer) => answer.environmentId === environmentId);
+    if (!AsyncResult.isSuccess(result)) return kept ? [kept] : [];
+    return kept?.stats === result.value.stats
+      ? [kept]
+      : [{ environmentId, stats: result.value.stats }];
+  });
+  return next.length === previous.length &&
+    next.every((answer, index) => answer === previous[index])
+    ? previous
+    : next;
 }

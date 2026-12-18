@@ -28,6 +28,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { makeInMemoryStorage } from "../../testkit/FakePlatform.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -154,9 +155,13 @@ const makeHarness = Effect.fn("ServerUpdateNoOpTest.makeHarness")(function* (
     retryNow: () => Effect.void,
   });
   const runtime = Atom.runtime(
-    Layer.merge(
-      Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
-      makeInMemoryStorage().makeLayer(),
+    EnvironmentServers.layer().pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+          makeInMemoryStorage().makeLayer(),
+        ),
+      ),
     ),
   );
   const configAtom = Atom.make(config);

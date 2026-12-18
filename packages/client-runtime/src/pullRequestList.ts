@@ -6,7 +6,6 @@ import {
   type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-  type PullRequestRef,
 } from "@t3tools/contracts";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
@@ -87,15 +86,9 @@ export function pullRequestProjectChoices<
 }
 
 export function pullRequestListKey(
-  item: Pick<PullRequestRef, "projectId" | "host" | "repository" | "number" | "expectedAccountId">,
+  item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
 ) {
-  return JSON.stringify([
-    item.projectId,
-    item.host?.toLowerCase() ?? "",
-    item.repository.toLowerCase(),
-    item.number,
-    item.expectedAccountId ?? "",
-  ]);
+  return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
 }
 
 const FILTER_CHOICE_LIMIT = 100;
@@ -292,13 +285,16 @@ export function filterPullRequestList<
   const hasLabelFilter =
     (filters.labels !== undefined && filters.labels.length > 0) ||
     (filters.excludedLabels !== undefined && filters.excludedLabels.length > 0);
+  const included = filters.labels?.map((group) => group.map(normalize));
+  const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
     const viewerKey = entry.environmentId ? `${entry.environmentId} ${entry.host}` : entry.host;
-    const viewer = entry.viewer ?? viewers[viewerKey] ?? viewers[entry.host];
+    // A row read as another account on its host names that account.
+    const viewer = entry.viewer ?? viewers[viewerKey];
     if (controls.involvement === "reviewing" && !entry.viewerReviewRequested) return false;
     if (
       controls.involvement === "authored" &&
@@ -317,9 +313,8 @@ export function filterPullRequestList<
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));
-      if (filters.labels?.some((group) => !group.some((label) => labels.has(normalize(label)))))
-        return false;
-      if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
+      if (included?.some((group) => !group.some((label) => labels.has(label)))) return false;
+      if (excluded?.some((label) => labels.has(label))) return false;
     }
     if (words.length && localSearchHosts.has(viewerKey)) {
       const text = foldPullRequestCompletionSearch(
@@ -347,10 +342,7 @@ export function filterPullRequestList<
         if (entryViewer && coveredViewers.has(entryViewer)) continue;
       }
     }
-    const key =
-      connectedEnvironmentIds === undefined
-        ? `${entry.environmentId ?? ""}:${pullRequestListKey(entry)}`
-        : pullRequestListKey(entry);
+    const key = pullRequestListKey(entry);
     const held = unique.get(key);
     if (!held || (!reachable(held) && reachable(entry))) unique.set(key, entry);
   }
@@ -419,8 +411,6 @@ export function pullRequestListRowsAreEqual(
       previous.deletions === next.deletions &&
       previous.checksState === next.checksState &&
       previous.reviewDecision === next.reviewDecision &&
-      previous.viewer === next.viewer &&
-      previous.expectedAccountId === next.expectedAccountId &&
       previous.viewerReviewRequested === next.viewerReviewRequested &&
       previous.author?.login === next.author?.login &&
       previous.author?.avatarUrl === next.author?.avatarUrl &&

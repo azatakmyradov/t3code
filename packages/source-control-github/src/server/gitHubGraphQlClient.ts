@@ -62,7 +62,6 @@ export const refusedCredential = (
 export class GitHubGraphQlTarget extends Context.Service<
   GitHubGraphQlTarget,
   {
-    readonly credentialContext?: GitHubCredentials.GitHubCredentialContext | undefined;
     readonly host: string;
     readonly operation: string;
     readonly onResponseDate?: (time: number) => void;
@@ -138,7 +137,6 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
           const response = yield* policy.request(
             {
               host,
-              credentialContext: target.credentialContext,
               operation: target.operation,
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
@@ -312,16 +310,20 @@ const layerProtocol = GraphQLProtocol.layerHttp({
 export const layer = Layer.merge(GitHubGraphQlAuth.layer, layerProtocol);
 
 /**
- * What decides which lookups to one host may share a batched request: the credential and
- * rate-limit scope it will be sent under. Read from the context the lookup was made in. Resolvers
- * already keep hosts apart, since they batch by the transport's URL too.
+ * Isolate credentials (pinned, or chosen for the repository) and rate-limit scopes; transport
+ * URLs already separate hosts.
  */
 export const batchKey = (context: Context.Context<GitHubGraphQlTarget>) => {
-  const pinned = Context.getOrElse(context, GitHubRequestPolicy.PinnedGitHubCredential, () => null);
-  const target = Context.getUnsafe(context, GitHubGraphQlTarget);
+  const scoped = Context.getOrElse(
+    context,
+    GitHubRequestPolicy.GitHubCredentialRepository,
+    () => null,
+  );
   return JSON.stringify([
-    pinned?.credentialFingerprint ?? null,
-    pinned === null ? (target.credentialContext?.cwd ?? null) : null,
+    Context.getOrElse(context, GitHubRequestPolicy.PinnedGitHubCredential, () => null)
+      ?.credentialFingerprint ?? null,
+    // A repository whose credential could not be chosen batches alone, never under another's.
+    scoped === null ? null : (scoped.held?.fingerprint ?? `unchosen:${scoped.repository}`),
     Context.getOrElse(context, SourceControlRateLimit.CredentialScope, () => ""),
   ]);
 };

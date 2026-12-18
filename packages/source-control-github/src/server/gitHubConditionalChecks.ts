@@ -97,7 +97,6 @@ export const makeChecksRevalidator = Effect.gen(function* () {
               .rest({
                 host: input.host,
                 operation: "revalidateChecks",
-                credentialContext: { cwd: input.cwd },
                 path: endpoint,
                 ...(previous?.etag ? { ifNoneMatch: previous.etag } : {}),
               })

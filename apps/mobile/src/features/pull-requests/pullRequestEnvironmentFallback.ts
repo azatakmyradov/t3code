@@ -1,11 +1,12 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { PullRequestParams } from "./pullRequestTarget";
 import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 
-export type PullRequestEnvironmentTarget = Pick<
-  PullRequestParams,
-  "environmentId" | "projectId" | "repository" | "host" | "expectedAccountId" | "initialSummary"
->;
+export type PullRequestEnvironmentTarget = {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly repository: string;
+  readonly host?: string;
+};
 
 export function pullRequestFallbackEnvironment(
   target: PullRequestEnvironmentTarget,
@@ -14,7 +15,6 @@ export function pullRequestFallbackEnvironment(
     Pick<EnvironmentConnectionSummary, "environmentId" | "connectionState" | "isEnabled">
   >,
 ) {
-  if (target.expectedAccountId !== undefined || target.initialSummary !== undefined) return null;
   const requested = environments.find(
     (environment) => environment.environmentId === target.environmentId,
   );
